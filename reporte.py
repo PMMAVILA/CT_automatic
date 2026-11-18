@@ -23,18 +23,18 @@ from __future__ import annotations
 import argparse
 import configparser
 import email
+import email.parser
 import imaplib
 import json
-import mailbox
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 import traceback
 from datetime import datetime
 from email.header import decode_header, make_header
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import requests
@@ -43,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.6.0"
+__version__ = "1.6.1"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -245,29 +245,70 @@ def resolver_carpeta_thunderbird(c: dict, ruta_config: Path, interactivo_: bool)
     return elegida
 
 
+_BLOQUE_MBOX = 8 * 2**20        # se lee el mbox de atrás hacia adelante en bloques de 8 MB
+
+
+def _mbox_al_reves(ruta: Path):
+    """Mensajes crudos de un archivo mbox, del ÚLTIMO al primero, sin cargar el archivo entero.
+    Thunderbird agrega los correos nuevos al final, así que el más reciente sale enseguida."""
+    with ruta.open("rb") as f:
+        pos = f.seek(0, 2)
+        cola = b""                               # inicio aún incompleto del mensaje en curso
+        while pos > 0:
+            leer = min(_BLOQUE_MBOX, pos)
+            pos -= leer
+            f.seek(pos)
+            bloque = f.read(leer) + cola
+            fin = len(bloque)
+            i = bloque.rfind(b"\nFrom ", 0, fin)
+            while i != -1:
+                yield bloque[i + 1:fin]
+                fin = i
+                i = bloque.rfind(b"\nFrom ", 0, fin)
+            cola = bloque[:fin]
+        if cola.startswith(b"From "):
+            yield cola
+
+
+def _encabezados(crudo: bytes):
+    """Solo los encabezados de un mensaje mbox crudo (sin la línea 'From ')."""
+    corte = crudo.find(b"\n") + 1
+    fin = min((x for x in (crudo.find(b"\r\n\r\n", corte), crudo.find(b"\n\n", corte)) if x != -1),
+              default=len(crudo))
+    return email.parser.BytesHeaderParser().parsebytes(crudo[corte:fin]), crudo[corte:]
+
+
+def _borrado(encab) -> bool:
+    try:
+        return bool(int(encab.get("X-Mozilla-Status", "0"), 16) & 0x0008)   # borrado en Thunderbird
+    except ValueError:
+        return False
+
+
 def _mensajes_thunderbird(c: dict):
-    """Correos guardados por Thunderbird en esta PC (archivo mbox o carpeta maildir)."""
+    """Correos de Thunderbird con el asunto buscado, del más reciente al más viejo.
+    mbox: se recorre desde el final y solo se leen los encabezados hasta encontrarlo.
+    maildir (un archivo por correo): por fecha de modificación, del más nuevo."""
     ruta = Path(c["thunderbird_carpeta"]).expanduser()
     if not ruta.exists():
         sys.exit(f"No existe la carpeta de Thunderbird: {ruta} (ver README).")
-    buzon = mailbox.Maildir(ruta, create=False) if ruta.is_dir() else mailbox.mbox(ruta, create=False)
     asunto = c["asunto"].lower()
-    encontrados = []
-    for msg in buzon:
-        try:
-            if int(msg.get("X-Mozilla-Status", "0"), 16) & 0x0008:
-                continue                                 # marcado como borrado en Thunderbird
-        except ValueError:
-            pass
-        if asunto in decodificar(msg["Subject"]).lower():
-            try:
-                fecha = parsedate_to_datetime(msg["Date"]).timestamp()
-            except (TypeError, ValueError):
-                fecha = 0
-            encontrados.append((fecha, len(encontrados), msg))   # empate → el último guardado
-    print(f"Correos con asunto '{c['asunto']}' en Thunderbird: {len(encontrados)}")
-    for *_, msg in sorted(encontrados, key=lambda x: x[:2], reverse=True):
-        yield msg
+    inicio, revisados = time.time(), 0
+    if ruta.is_dir():
+        archivos = sorted((p for sub in ("cur", "new") if (ruta / sub).is_dir() for p in (ruta / sub).iterdir()),
+                          key=lambda p: p.stat().st_mtime, reverse=True)
+        crudos = (b"From -\n" + p.read_bytes() for p in archivos)
+    else:
+        print(f"Revisando la bandeja de Thunderbird ({ruta.stat().st_size / 2**20:,.0f} MB) desde el final...")
+        crudos = _mbox_al_reves(ruta)
+    for crudo in crudos:
+        revisados += 1
+        encab, cuerpo = _encabezados(crudo)
+        if _borrado(encab) or asunto not in decodificar(encab["Subject"]).lower():
+            continue
+        print(f"Correo encontrado en {time.time() - inicio:.1f} s (revisados {revisados:,} correos).")
+        yield email.message_from_bytes(cuerpo)
+    print(f"Revisados {revisados:,} correos de Thunderbird en {time.time() - inicio:.1f} s.")
 
 
 def _guardar_adjunto(msg, salida: Path, extensiones: tuple[str, ...]) -> Path | None:

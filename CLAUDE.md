@@ -15,6 +15,9 @@ Un ejecutable portable para Windows (`CorteOportunidades.exe`) que, en la PC del
    llamados INBOX o que contengan "oportunidad" (estas primero). Una sola → la usa; varias → en
    consola pregunta y guarda la elegida en config.yaml (sin perder comentarios); en tarea programada
    lista las opciones y sale.
+   Lectura del mbox **de atrás hacia adelante** (`_mbox_al_reves()`, bloques de 8 MB) mirando solo
+   encabezados: Thunderbird agrega al final, así que el corte más reciente sale en milisegundos aunque
+   la bandeja pese GB. No volver a `mailbox.mbox` (parsea todo el archivo).
 2. Extrae el adjunto `OPORTUNIDADES_FC_PREMIUM_MDY_AAAAMMDD_HH.xlsx`.
 3. Reproduce los indicadores del dashboard de Excel del área (`Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY_<MES>.xlsx`).
 4. Arma el corte (texto con formato de WhatsApp y 4 imágenes PNG: resumen, ranking, supervisores y asesores por supervisor) y lo envía por la

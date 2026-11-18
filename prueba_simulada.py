@@ -100,6 +100,54 @@ def verificar_supervisores() -> None:
     assert list(mejores["agente"]) == ["B", "D"] and list(peores["agente"]) == ["C", "A"]
 
 
+def verificar_lectura_thunderbird(tmp: Path, correo: bytes) -> None:
+    """Bandeja mbox grande: se lee desde el final, igual resultado que el lector estándar."""
+    import mailbox
+    import time
+
+    ruta = tmp / "INBOX_grande"
+    mb = mailbox.mbox(ruta)
+    relleno = "Hola,\nFrom esta linea empieza con From y Thunderbird la escapa.\n" + "x" * 900
+    for i in range(3000):
+        m = mailbox.mboxMessage(f"Subject: Otro correo {i}\nMessage-ID: <r{i}@x>\n\n{relleno}")
+        mb.add(m)
+        if i == 1500:                                # un corte viejo a la mitad
+            viejo = mailbox.mboxMessage(correo)
+            viejo.replace_header("Message-ID", "<viejo@x>")
+            mb.add(viejo)
+    nuevo = mailbox.mboxMessage(correo)
+    nuevo.replace_header("Message-ID", "<nuevo@x>")
+    mb.add(nuevo)
+    borrado = mailbox.mboxMessage(correo)            # más reciente pero borrado en Thunderbird
+    borrado.replace_header("Message-ID", "<borrado2@x>")
+    borrado["X-Mozilla-Status"] = "0009"
+    mb.add(borrado)
+    for i in range(50):                              # correos posteriores que no son cortes
+        mb.add(mailbox.mboxMessage(f"Subject: =?utf-8?q?Reuni=C3=B3n_{i}?=\n\n{relleno}"))
+    mb.flush()
+    mb.close()
+
+    c = {"thunderbird_carpeta": str(ruta), "asunto": "OPORTUNIDADES DE MIGRACION - FULL CLARO / PREMIUM - MDY"}
+    t = time.time()
+    primero = next(reporte._mensajes_thunderbird(c))
+    assert primero["Message-ID"] == "<nuevo@x>", primero["Message-ID"]
+    assert time.time() - t < 2, "debió encontrarlo sin leer toda la bandeja"
+
+    # Con bloques chicos (muchos cortes entre bloques) el recorrido completo coincide con mailbox
+    original = reporte._BLOQUE_MBOX
+    reporte._BLOQUE_MBOX = 4096
+    try:
+        ids = [m["Message-ID"] for m in reporte._mensajes_thunderbird(c)]
+        crudos = [reporte._encabezados(x)[0]["Message-ID"] for x in reporte._mbox_al_reves(ruta)]
+    finally:
+        reporte._BLOQUE_MBOX = original
+    assert ids == ["<nuevo@x>", "<viejo@x>"], ids
+    esperado = [m["Message-ID"] for m in mailbox.mbox(ruta)][::-1]
+    assert crudos == esperado, "el recorrido al revés no coincide con el lector estándar"
+    adjunto = reporte._guardar_adjunto(primero, tmp, (".xlsx",))
+    assert adjunto and adjunto.stat().st_size > 1000, "no se pudo extraer el Excel del correo"
+
+
 def verificar_deteccion_thunderbird(tmp: Path, correo: bytes) -> None:
     """Busca las bandejas en un perfil de Thunderbird falso y elige/guarda la correcta."""
     raiz = tmp / "appdata" / "Thunderbird"
@@ -425,6 +473,7 @@ def main() -> None:
     assert (eq.groupby("supervisor")["puesto"].min() == 1).all()
     assert "customer_id" not in eq.columns
     verificar_supervisores()
+    verificar_lectura_thunderbird(tmp, buzon[1])
     verificar_deteccion_thunderbird(tmp, buzon[1])
     verificar_interfaz(tmp)
     verificar_whatsapp_web(tmp)
