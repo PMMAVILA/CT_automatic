@@ -37,9 +37,9 @@ excel:
 reporte:
   carpeta_salida: salida             # adjunto descargado, imágenes y texto del corte
   historial: historial.csv           # acumulado de todos los cortes (para "vs mes anterior")
-  top: 5                             # asesores en cada ranking
+  top: 5                             # asesores en cada ranking (también por supervisor)
   top_motivos: 3                     # motivos de desperdicio en el texto
-  imagenes: true                     # enviar las imágenes (resumen, ranking y supervisores)
+  imagenes: true                     # enviar las imágenes (resumen, ranking, supervisores y equipos)
 
 whatsapp:
   # WhatsApp Business Cloud API (oficial de Meta)
