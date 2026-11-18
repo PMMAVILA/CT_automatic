@@ -83,6 +83,11 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
 > Error conocido del dashboard de Excel (no de este programa): las hojas MOTIVOS DESPERDICIO,
 > TENDENCIA MENSUAL y "vs. mes anterior" usan rangos `DATA!$x$2:$x$714`, pero DATA ya tiene
 > más filas. Por eso esas cifras difieren de las nuestras. La corrección es usar `$4925`.
+>
+> Otro error conocido del dashboard: las hojas RANKING (y el Top 5 de DASHBOARD) solo consideran
+> los asesores de una lista fija de nombres (`LISTAS!A40:A135`). Los asesores que no están en esa
+> lista (p. ej. ingresos nuevos) no aparecen, aunque tengan registros en DATA. Agrupar DATA por
+> `AGENTE` da exactamente nuestro ranking; la diferencia es del dashboard, no de este programa.
 
 ### Cómo validar un cambio en los cálculos
 1. Con el adjunto real: los totales por campaña del día deben coincidir con la tabla del cuerpo
