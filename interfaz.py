@@ -1,0 +1,416 @@
+"""Interfaz local del Corte de Oportunidades (se abre en el navegador).
+
+Un servidor HTTP mínimo (solo biblioteca estándar) escucha en 127.0.0.1 en un
+puerto libre y abre la página en el navegador predeterminado. No se publica en
+la red: solo esta PC puede abrirla, y cada petición a la API debe traer el token
+de la sesión en la cabecera X-Token (así otra página web no puede usarla).
+
+Las acciones llaman a reporte.main() con las mismas opciones que la consola, de a
+una por vez, y su salida se muestra en la página y queda en log.txt.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import yaml
+
+import reporte
+
+INACTIVIDAD_MAX = 180          # segundos sin noticias de la página → el programa se cierra
+_PNG = re.compile(r"^[\w.-]+\.png$")
+ORDEN_IMAGENES = ["corte_resumen.png", "corte_ranking.png", "corte_supervisores.png", "corte_equipos.png"]
+
+
+def _ordenar(nombres) -> list[str]:
+    return sorted(nombres, key=lambda n: (ORDEN_IMAGENES.index(n) if n in ORDEN_IMAGENES else 99, n))
+
+
+# ------------------------------------------------------------- trabajo en curso
+class Trabajo:
+    """La acción en ejecución (solo una a la vez) y su salida."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.accion = ""
+        self.lineas: list[str] = []
+        self.en_curso = False
+        self.ok: bool | None = None
+        self.inicio = self.fin = None
+
+    def estado(self, desde: int = 0) -> dict:
+        with self.lock:
+            return {"accion": self.accion, "en_curso": self.en_curso, "ok": self.ok,
+                    "lineas": self.lineas[desde:], "total": len(self.lineas),
+                    "inicio": self.inicio, "fin": self.fin}
+
+    def agregar(self, texto: str) -> None:
+        with self.lock:
+            partes = texto.split("\n")
+            if self.lineas and not self._cerrada:
+                self.lineas[-1] += partes.pop(0)
+            self.lineas += partes
+            self._cerrada = texto.endswith("\n")
+            if self._cerrada and self.lineas and self.lineas[-1] == "":
+                self.lineas.pop()
+
+    _cerrada = True
+
+
+class _Captura:
+    """stdout durante una acción: a la página y a la salida anterior (consola + log.txt)."""
+
+    def __init__(self, trabajo: Trabajo, anterior):
+        self.trabajo, self.anterior = trabajo, anterior
+
+    def write(self, texto: str) -> int:
+        self.trabajo.agregar(texto)
+        try:
+            self.anterior.write(texto)
+        except Exception:
+            pass
+        return len(texto)
+
+    def flush(self):
+        try:
+            self.anterior.flush()
+        except Exception:
+            pass
+
+
+# Acción de la página → opciones de reporte.main()
+ACCIONES = {
+    "generar":   ["--prueba"],          # arma el corte sin enviar nada
+    "ejecutar":  [],                    # flujo normal (con confirmar: true → envío de prueba)
+    "confirmar": ["--confirmar"],
+    "descartar": ["--descartar"],
+    "reenviar":  ["--reenviar"],
+}
+
+
+class App:
+    def __init__(self, ruta_config: Path):
+        self.ruta_config = Path(ruta_config)
+        self.token = secrets.token_urlsafe(24)
+        self.trabajo = Trabajo()
+        self.ultimo_contacto = time.time()
+        self.servidor: ThreadingHTTPServer | None = None
+        self.cerrar = threading.Event()
+
+    # ------------------------------------------------------------ config
+    def config(self) -> dict:
+        try:
+            return reporte.cargar_config(self.ruta_config)
+        except SystemExit:                       # primera vez: se creó desde la plantilla
+            if self.ruta_config.exists():
+                return reporte.cargar_config(self.ruta_config)
+            raise
+
+    def salida(self, cfg: dict) -> Path:
+        return reporte.ruta_local(cfg.get("reporte", {}).get("carpeta_salida", "salida"))
+
+    def _credencial(self, clave: str) -> bool:
+        reporte.cargar_credenciales(reporte.BASE / "credenciales.env")
+        return bool(os.environ.get(clave))
+
+    def estado(self) -> dict:
+        cfg = self.config()
+        c, w, e = cfg.get("correo", {}), cfg.get("whatsapp", {}), cfg.get("excel", {})
+        salida = self.salida(cfg)
+        corte_txt = salida / "corte.txt"
+        pend = reporte.leer_pendiente()
+        personal = reporte.ruta_local(e.get("personal_archivo"))
+        return {
+            "version": reporte.__version__,
+            "carpeta": str(reporte.BASE),
+            "config": {
+                "origen": c.get("origen", "imap"),
+                "thunderbird_carpeta": c.get("thunderbird_carpeta", ""),
+                "thunderbird_auto": reporte._es_auto(c.get("thunderbird_carpeta")),
+                "servidor_imap": c.get("servidor_imap", ""), "usuario": c.get("usuario", ""),
+                "personal_archivo": e.get("personal_archivo", ""),
+                "personal_existe": bool(personal and personal.exists()),
+                "phone_number_id": str(w.get("phone_number_id", "")),
+                "numero_prueba": str(w.get("numero_prueba", "") or ""),
+                "destinatarios": [str(x) for x in w.get("destinatarios", []) or []],
+                "confirmar": bool(w.get("confirmar", False)),
+                "modo": w.get("modo", "texto"),
+                "token": self._credencial("WHATSAPP_TOKEN"),
+                "password": self._credencial("CORREO_PASSWORD"),
+            },
+            "pendiente": pend and {k: pend.get(k) for k in ("asunto", "corte", "creado", "imagenes")},
+            "pendiente_texto": pend.get("texto") if pend else None,
+            "ultimo": {
+                "texto": corte_txt.read_text(encoding="utf-8") if corte_txt.exists() else None,
+                "fecha": (f"{datetime.fromtimestamp(corte_txt.stat().st_mtime):%d/%m/%Y %H:%M}"
+                          if corte_txt.exists() else None),
+                "imagenes": _ordenar(p.name for p in salida.glob("corte_*.png")) if salida.exists() else [],
+                "csv": (salida / "asesores_por_supervisor.csv").exists() if salida.exists() else False,
+            },
+            "enviados": len(reporte.leer_estado()),
+            "tarea": self.tarea_programada(),
+            "trabajo": self.trabajo.estado(len(self.trabajo.lineas)),
+        }
+
+    def guardar_config(self, datos: dict) -> None:
+        """Guarda los campos de la página en config.yaml y las claves en credenciales.env."""
+        cfg = self.config()
+        c, w, e = cfg.setdefault("correo", {}), cfg.setdefault("whatsapp", {}), cfg.setdefault("excel", {})
+        texto = lambda k: str(datos.get(k, "")).strip()
+        if "origen" in datos:
+            c["origen"] = "imap" if datos["origen"] == "imap" else "thunderbird"
+        if "thunderbird_carpeta" in datos:
+            c["thunderbird_carpeta"] = texto("thunderbird_carpeta").replace("\\", "/") or "auto"
+        for k in ("servidor_imap", "usuario"):
+            if k in datos:
+                c[k] = texto(k)
+        if "personal_archivo" in datos:
+            e["personal_archivo"] = texto("personal_archivo").replace("\\", "/")
+        for k in ("phone_number_id", "numero_prueba"):
+            if k in datos:
+                w[k] = re.sub(r"[^\d]", "", texto(k)) if k == "numero_prueba" else texto(k)
+        if "destinatarios" in datos:
+            nums = datos["destinatarios"]
+            nums = nums if isinstance(nums, list) else re.split(r"[\s,;]+", str(nums))
+            w["destinatarios"] = [re.sub(r"[^\d]", "", n) for n in nums if re.sub(r"[^\d]", "", n)]
+        if "confirmar" in datos:
+            w["confirmar"] = bool(datos["confirmar"])
+        if "modo" in datos:
+            w["modo"] = "plantilla" if datos["modo"] == "plantilla" else "texto"
+
+        cabecera = ("# Configuración del Corte de Oportunidades (editada desde la interfaz).\n"
+                    "# La explicación de cada campo está en config.ejemplo.yaml.\n"
+                    "# Las contraseñas y tokens NO van aquí: van en credenciales.env.\n\n")
+        self.ruta_config.write_text(cabecera + yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False),
+                                    encoding="utf-8")
+        for clave, campo in (("WHATSAPP_TOKEN", "token"), ("CORREO_PASSWORD", "password")):
+            if texto(campo):
+                guardar_credencial(reporte.BASE / "credenciales.env", clave, texto(campo))
+                os.environ[clave] = texto(campo)
+
+    # ------------------------------------------------------------ tarea programada
+    def tarea_programada(self) -> bool | None:
+        if os.name != "nt":
+            return None
+        try:
+            r = subprocess.run(["schtasks", "/Query", "/TN", reporte.NOMBRE_TAREA],
+                               capture_output=True, creationflags=0x08000000)  # sin ventana
+            return r.returncode == 0
+        except OSError:
+            return None
+
+    # ------------------------------------------------------------ acciones
+    def lanzar(self, accion: str, extra: dict | None = None) -> tuple[bool, str]:
+        if accion not in (*ACCIONES, "autoprueba", "programar", "desprogramar"):
+            return False, "Acción desconocida"
+        t = self.trabajo
+        with t.lock:
+            if t.en_curso:
+                return False, f"Ya hay una acción en curso ({t.accion})."
+            t.accion, t.lineas, t.en_curso, t.ok = accion, [], True, None
+            t.inicio, t.fin, t._cerrada = f"{datetime.now():%H:%M:%S}", None, True
+        threading.Thread(target=self._correr, args=(accion, extra or {}), daemon=True).start()
+        return True, "ok"
+
+    def _correr(self, accion: str, extra: dict) -> None:
+        t = self.trabajo
+        ok = True
+        guardado = (reporte.ESTADO, reporte.PENDIENTE)     # la autoprueba los cambia
+        try:
+            with contextlib.redirect_stdout(_Captura(t, sys.stdout)), \
+                    contextlib.redirect_stderr(_Captura(t, sys.stderr)):
+                print(f"===== {datetime.now():%Y-%m-%d %H:%M:%S} · {accion} (interfaz) =====")
+                try:
+                    if accion == "autoprueba":
+                        import prueba_simulada
+                        prueba_simulada.main()
+                    elif accion == "programar":
+                        reporte.programar(int(extra.get("minutos") or 30))
+                    elif accion == "desprogramar":
+                        reporte.desprogramar()
+                    else:
+                        # --sin-pausa: nunca preguntar por consola; la página tiene sus botones
+                        reporte.main(["--config", str(self.ruta_config), "--sin-pausa", *ACCIONES[accion]])
+                except SystemExit as e:
+                    if e.code not in (None, 0):
+                        print(e.code if isinstance(e.code, str) else f"Terminó con código {e.code}")
+                        ok = False
+                except Exception:
+                    traceback.print_exc()
+                    ok = False
+        finally:
+            reporte.ESTADO, reporte.PENDIENTE = guardado
+            with t.lock:
+                t.en_curso, t.ok, t.fin = False, ok, f"{datetime.now():%H:%M:%S}"
+
+
+def guardar_credencial(ruta: Path, clave: str, valor: str) -> None:
+    """Agrega o reemplaza CLAVE=valor en credenciales.env, conservando lo demás."""
+    lineas = ruta.read_text(encoding="utf-8-sig").splitlines() if ruta.exists() else []
+    nueva, puesta = f"{clave}={valor}", False
+    for i, linea in enumerate(lineas):
+        if re.match(rf"\s*{clave}\s*=", linea):
+            lineas[i], puesta = nueva, True
+    if not puesta:
+        lineas.append(nueva)
+    ruta.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+
+# ------------------------------------------------------------------ servidor
+def _manejador(app: App):
+    class Manejador(BaseHTTPRequestHandler):
+        def log_message(self, *a):          # sin ruido en la consola
+            pass
+
+        # -------------------------------------------------- respuestas
+        def _enviar(self, codigo: int, cuerpo: bytes, tipo: str, extra: dict | None = None):
+            self.send_response(codigo)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Content-Length", str(len(cuerpo)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(cuerpo)
+
+        def _json(self, datos, codigo: int = 200):
+            self._enviar(codigo, json.dumps(datos, ensure_ascii=False, default=str).encode(),
+                         "application/json; charset=utf-8")
+
+        def _autorizado(self, query: dict) -> bool:
+            token = self.headers.get("X-Token") or (query.get("t") or [""])[0]
+            return secrets.compare_digest(token, app.token)
+
+        def _cuerpo(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                return json.loads(self.rfile.read(n) or b"{}") if n else {}
+            except ValueError:
+                return {}
+
+        # -------------------------------------------------- rutas
+        def do_GET(self):
+            u = urlparse(self.path)
+            q = parse_qs(u.query)
+            if u.path == "/":
+                if not self._autorizado(q):
+                    return self._enviar(403, "Abre el programa de nuevo para entrar.".encode(),
+                                        "text/plain; charset=utf-8")
+                html = (reporte.RECURSOS / "interfaz.html").read_text(encoding="utf-8")
+                html = html.replace("__TOKEN__", app.token)
+                return self._enviar(200, html.encode(), "text/html; charset=utf-8",
+                                    {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; "
+                                     "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"})
+            if not self._autorizado(q):
+                return self._json({"error": "no autorizado"}, 403)
+            app.ultimo_contacto = time.time()
+            if u.path == "/api/estado":
+                try:
+                    return self._json(app.estado())
+                except Exception as e:  # config.yaml mal escrito, etc.
+                    return self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+            if u.path == "/api/trabajo":
+                return self._json(app.trabajo.estado(int((q.get("desde") or ["0"])[0])))
+            if u.path == "/api/thunderbird":
+                return self._json([{"ruta": p.as_posix(), "mb": round(p.stat().st_size / 2**20, 1)}
+                                   for p in reporte.buscar_carpetas_thunderbird()])
+            if u.path == "/api/log":
+                ruta = reporte.BASE / "log.txt"
+                lineas = ruta.read_text(encoding="utf-8", errors="replace").splitlines()[-400:] if ruta.exists() else []
+                return self._json({"lineas": lineas})
+            if u.path == "/api/latido":
+                return self._json({"ok": True})
+            m = re.fullmatch(r"/img/(salida|pendiente)/(.+)", u.path)
+            if m and _PNG.match(m[2]):
+                carpeta = app.salida(app.config()) if m[1] == "salida" else reporte.PENDIENTE
+                ruta = carpeta / m[2]
+                if ruta.is_file():
+                    return self._enviar(200, ruta.read_bytes(), "image/png")
+            if u.path == "/csv":
+                ruta = app.salida(app.config()) / "asesores_por_supervisor.csv"
+                if ruta.is_file():
+                    return self._enviar(200, ruta.read_bytes(), "text/csv; charset=utf-8",
+                                        {"Content-Disposition": 'attachment; filename="asesores_por_supervisor.csv"'})
+            return self._json({"error": "no existe"}, 404)
+
+        def do_POST(self):
+            u = urlparse(self.path)
+            if not self._autorizado(parse_qs(u.query)):
+                return self._json({"error": "no autorizado"}, 403)
+            app.ultimo_contacto = time.time()
+            datos = self._cuerpo()
+            if u.path == "/api/accion":
+                ok, msg = app.lanzar(str(datos.get("accion", "")), datos)
+                return self._json({"ok": ok, "mensaje": msg}, 200 if ok else 409)
+            if u.path == "/api/config":
+                try:
+                    app.guardar_config(datos)
+                    return self._json({"ok": True})
+                except Exception as e:
+                    return self._json({"ok": False, "mensaje": str(e)}, 400)
+            if u.path == "/api/abrir-carpeta":
+                if os.name == "nt":
+                    os.startfile(reporte.BASE)          # noqa: S606 (carpeta del programa)
+                return self._json({"ok": os.name == "nt"})
+            if u.path == "/api/salir":
+                self._json({"ok": True})
+                app.cerrar.set()
+                return None
+            return self._json({"error": "no existe"}, 404)
+
+    return Manejador
+
+
+def iniciar(ruta_config: Path, puerto: int = 0) -> tuple[App, ThreadingHTTPServer, str]:
+    """Arranca el servidor en segundo plano y devuelve (app, servidor, url)."""
+    app = App(ruta_config)
+    servidor = ThreadingHTTPServer(("127.0.0.1", puerto), _manejador(app))
+    servidor.daemon_threads = True
+    app.servidor = servidor
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{servidor.server_address[1]}/?t={app.token}"
+    return app, servidor, url
+
+
+def _minimizar_consola() -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+            ventana = ctypes.windll.kernel32.GetConsoleWindow()
+            if ventana:
+                ctypes.windll.user32.ShowWindow(ventana, 6)     # SW_MINIMIZE
+        except Exception:
+            pass
+
+
+def abrir(ruta_config: Path) -> None:
+    """Abre la interfaz y espera hasta que se cierre (botón Salir o la página deja de responder)."""
+    app, servidor, url = iniciar(ruta_config)
+    print("Interfaz abierta en el navegador. Si no se abrió sola, copia esta dirección:\n"
+          f"  {url}\nNo cierres esta ventana mientras uses el programa.", flush=True)
+    webbrowser.open(url)
+    _minimizar_consola()
+    try:
+        while not app.cerrar.wait(1):
+            if time.time() - app.ultimo_contacto > INACTIVIDAD_MAX and not app.trabajo.en_curso:
+                print("La página se cerró: se cierra el programa.")
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        servidor.shutdown()
+        servidor.server_close()

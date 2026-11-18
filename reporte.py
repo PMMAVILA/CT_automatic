@@ -4,7 +4,8 @@ Busca el correo con el asunto configurado, descarga el Excel adjunto, calcula
 los indicadores del dashboard y envía el corte por WhatsApp (Cloud API de Meta).
 
 Uso (igual con CorteOportunidades.exe en lugar de "python reporte.py"):
-    python reporte.py                                  # flujo completo
+    python reporte.py                                  # abre la interfaz en el navegador
+    python reporte.py --consola                        # flujo completo en la consola
     python reporte.py --prueba                         # todo menos el envío
     python reporte.py --archivo OPORTUNIDADES_..._20261118_14.xlsx --prueba
     python reporte.py --eml correo.eml --prueba
@@ -42,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -471,12 +472,14 @@ def argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--desprogramar", action="store_true", help="eliminar la tarea de Windows")
     ap.add_argument("--autoprueba", action="store_true", help="prueba completa con datos inventados")
     ap.add_argument("--sin-pausa", action="store_true", help="no esperar Enter al terminar (tareas programadas)")
+    ap.add_argument("--interfaz", action="store_true", help="abrir la interfaz en el navegador (lo mismo que doble clic)")
+    ap.add_argument("--consola", action="store_true", help="ejecutar el flujo en la consola, sin interfaz")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return ap.parse_args(argv)
 
 
-def main() -> None:
-    args = argumentos()
+def main(argv: list[str] | None = None) -> None:
+    args = argumentos(argv)
     cargar_credenciales(BASE / "credenciales.env")
     cfg = cargar_config(args.config)
     if args.confirmar:
@@ -596,6 +599,10 @@ def ejecutar() -> int:
         elif args.autoprueba:
             import prueba_simulada
             prueba_simulada.main()
+        elif args.interfaz or len(sys.argv) == 1:      # doble clic sin opciones → interfaz
+            import interfaz
+            interfaz.abrir(args.config)
+            args.sin_pausa = True                       # la interfaz ya se cerró: no pedir Enter
         else:
             main()
     except SystemExit as e:

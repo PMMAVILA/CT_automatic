@@ -33,6 +33,8 @@ Se ejecuta con doble clic, por consola o desde una tarea programada de Windows (
 ├── reporte.py           # CLI y flujo: correo (Thunderbird/IMAP/.eml) → corte → WhatsApp; entrada del .exe
 ├── oportunidades.py     # lógica de negocio: lectura, cruce con personal, KPIs, rankings, motivos, texto
 ├── graficos.py          # imágenes PNG (matplotlib, backend Agg)
+├── interfaz.py          # interfaz local (servidor HTTP en 127.0.0.1 + token); llama a reporte.main()
+├── interfaz.html        # la página de la interfaz (va dentro del .exe)
 ├── prueba_simulada.py   # prueba de punta a punta con datos INVENTADOS y servicios simulados
 ├── build_exe.py         # empaqueta con PyInstaller → dist/CorteOportunidades/ + .zip
 ├── config.ejemplo.yaml  # plantilla de configuración (va dentro del .exe)
@@ -131,6 +133,8 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
 pip install -r requirements.txt            # pandas, openpyxl, xlrd, matplotlib, requests, PyYAML
 python prueba_simulada.py                  # SIEMPRE antes de commitear; debe terminar en "OK —"
 python reporte.py --autoprueba             # lo mismo, por el punto de entrada del .exe
+python reporte.py                          # abre la interfaz en el navegador (= doble clic)
+python reporte.py --consola                # flujo completo sin interfaz
 python reporte.py --eml correo.eml --prueba
 python reporte.py --archivo OPORTUNIDADES_..._14.xlsx --prueba
 python reporte.py --prueba                 # busca el correo real (según config.yaml), no envía
@@ -138,7 +142,9 @@ pip install pyinstaller && python build_exe.py   # genera dist/CorteOportunidade
 ```
 
 Opciones del CLI: `--config`, `--archivo`, `--eml`, `--prueba`, `--reenviar`, `--confirmar`,
-`--descartar`, `--programar MIN`, `--desprogramar`, `--autoprueba`, `--sin-pausa`, `--version`.
+`--descartar`, `--programar MIN`, `--desprogramar`, `--autoprueba`, `--sin-pausa`, `--interfaz`,
+`--consola`, `--version`. **Sin ninguna opción se abre la interfaz**; cualquier opción → consola
+(la tarea programada usa `--sin-pausa`).
 `--prueba` no envía nada (ni siquiera la prueba de WhatsApp); el envío de prueba es el flujo normal
 con `confirmar: true`.
 
@@ -152,7 +158,15 @@ con `confirmar: true`.
   `reporte.RECURSOS` (`sys._MEIPASS`). **Nunca** `Path.cwd()` ni `__file__` para datos del
   usuario: la tarea programada no arranca en la carpeta del programa.
 - **Primera ejecución**: si falta `config.yaml`, se crea desde la plantilla y se explica qué hacer.
-- **Doble clic**: al terminar espera Enter para que se lea el resultado; `--sin-pausa` lo evita
+- **Doble clic → interfaz** (`interfaz.py` + `interfaz.html`, solo biblioteca estándar; **no** tkinter
+  ni Qt): servidor en `127.0.0.1` y puerto libre, abre el navegador, minimiza la consola. Toda
+  petición a la API lleva el token de la sesión (`X-Token`); sin él → 403. Las acciones llaman a
+  `reporte.main([... "--sin-pausa"])` de a una, con la salida en la página y en `log.txt`; nunca
+  preguntan por consola. Se cierra con "Cerrar" o a los 3 min sin latidos de la página.
+  Config desde la interfaz: reescribe `config.yaml` con `yaml.safe_dump` (se pierden los
+  comentarios, quedan en `config.ejemplo.yaml`); token y contraseña van a `credenciales.env` y
+  nunca se devuelven a la página. Tras tocar la página, revisa con Playwright que no haya errores.
+- **Consola**: al terminar espera Enter para que se lea el resultado; `--sin-pausa` lo evita
   (lo usa la tarea programada). Todo lo que se imprime también va a `log.txt`.
 - **Errores**: nunca dejar que el `.exe` se cierre con un traceback sin registrarlo;
   `ejecutar()` captura todo, lo escribe en `log.txt` y devuelve código 1.
@@ -210,4 +224,4 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 - [ ] Resumen de cierre de mes (último corte del mes) con tendencia mensual desde `historial.csv`.
 - [ ] Alertas: avisar si un corte esperado no llegó en X minutos.
 - [ ] Firma digital del `.exe` (certificado de firma de código) para evitar el aviso de SmartScreen.
-- [ ] Opcional: dashboard HTML local generado en `salida/` con la misma información.
+- [x] Interfaz local en el navegador (vista previa, configuración, envío y confirmación).

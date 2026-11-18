@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corte de Oportunidades</title>
+<style>
+:root {
+  --fondo: #f4f3ef; --superficie: #fcfcfb; --tarjeta: #ffffff; --borde: #e6e5e0;
+  --texto: #0b0b0b; --texto-2: #52514e; --texto-3: #8a8983;
+  --acento: #2a78d6; --acento-suave: #e8f1fc; --bueno: #0ca30c; --bueno-suave: #e7f6e7;
+  --critico: #d03b3b; --critico-suave: #fbeaea; --aviso: #b26b00; --aviso-suave: #fff4e0;
+  --wa: #e7ffdb; --wa-fondo: #efeae2; --sombra: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.04);
+  --consola: #15171a; --consola-texto: #d8dde3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fondo: #121212; --superficie: #181818; --tarjeta: #1e1e1e; --borde: #2e2e2c;
+    --texto: #f1f0ec; --texto-2: #b4b2ab; --texto-3: #85837d;
+    --acento: #5a9ae6; --acento-suave: #1b2a3d; --bueno: #3cc13c; --bueno-suave: #16301a;
+    --critico: #ec6b6b; --critico-suave: #3a1c1c; --aviso: #f0a63a; --aviso-suave: #3a2a12;
+    --wa: #144d37; --wa-fondo: #0b141a; --sombra: none; --consola: #0b0c0e;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fondo); color: var(--texto);
+  font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+header { background: var(--superficie); border-bottom: 1px solid var(--borde); position: sticky; top: 0; z-index: 5; }
+.barra { max-width: 1240px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.logo { width: 34px; height: 34px; border-radius: 9px; background: var(--acento); display: grid; place-items: center; color: #fff; flex: none; }
+.titulo h1 { margin: 0; font-size: 16px; font-weight: 650; }
+.titulo span { color: var(--texto-3); font-size: 12px; }
+nav { display: flex; gap: 4px; margin-left: auto; }
+nav button { border: 0; background: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; color: var(--texto-2); font-weight: 550; }
+nav button:hover { background: var(--fondo); }
+nav button.activo { background: var(--acento-suave); color: var(--acento); }
+.salir { border: 1px solid var(--borde); background: var(--tarjeta); border-radius: 8px; padding: 7px 12px; cursor: pointer; color: var(--texto-2); }
+main { max-width: 1240px; margin: 0 auto; padding: 20px; }
+.vista { display: none; } .vista.activa { display: block; }
+.grilla { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 20px; align-items: start; }
+@media (max-width: 920px) { .grilla { grid-template-columns: 1fr; } nav { margin-left: 0; } }
+.tarjeta { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 12px; padding: 18px; box-shadow: var(--sombra); margin-bottom: 20px; }
+.tarjeta h2 { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
+.tarjeta .sub { margin: 0 0 14px; color: var(--texto-3); font-size: 12.5px; }
+.fila { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.btn { border: 1px solid var(--borde); background: var(--tarjeta); border-radius: 9px; padding: 9px 14px; cursor: pointer; font-weight: 560; display: inline-flex; align-items: center; gap: 8px; }
+.btn:hover:not(:disabled) { border-color: var(--texto-3); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primario { background: var(--acento); border-color: var(--acento); color: #fff; }
+.btn.primario:hover:not(:disabled) { filter: brightness(1.07); }
+.btn.bueno { background: var(--bueno); border-color: var(--bueno); color: #fff; }
+.btn.peligro { color: var(--critico); }
+.btn.grande { padding: 12px 18px; font-size: 15px; }
+.aviso { border-radius: 12px; padding: 14px 16px; margin-bottom: 20px; display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.aviso.pendiente { background: var(--aviso-suave); border: 1px solid color-mix(in srgb, var(--aviso) 35%, transparent); }
+.aviso.error { background: var(--critico-suave); border: 1px solid color-mix(in srgb, var(--critico) 35%, transparent); }
+.aviso .icono { font-size: 22px; line-height: 1; }
+.aviso .cuerpo { flex: 1; min-width: 220px; }
+.aviso b { display: block; margin-bottom: 2px; }
+.lista { list-style: none; margin: 0; padding: 0; }
+.lista li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--borde); }
+.lista li:first-child { border-top: 0; }
+.marca { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
+.marca.si { background: var(--bueno-suave); color: var(--bueno); }
+.marca.no { background: var(--critico-suave); color: var(--critico); }
+.marca.info { background: var(--acento-suave); color: var(--acento); }
+.lista .det { color: var(--texto-3); font-size: 12.5px; margin-left: auto; text-align: right; overflow-wrap: anywhere; max-width: 55%; }
+.enlace { color: var(--acento); cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; background: var(--fondo); color: var(--texto-2); }
+.chip.si { background: var(--bueno-suave); color: var(--bueno); }
+.chip.no { background: var(--fondo); color: var(--texto-3); }
+.punto { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.consola { background: var(--consola); color: var(--consola-texto); border-radius: 10px; padding: 12px 14px; font: 12px/1.5 Consolas, "Cascadia Mono", monospace;
+  height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.consola .vacio { color: #7c828a; }
+.estado-trabajo { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 10px; min-height: 22px; }
+.giro { width: 14px; height: 14px; border: 2px solid var(--acento-suave); border-top-color: var(--acento); border-radius: 50%; animation: g .8s linear infinite; }
+@keyframes g { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .giro { animation: none; } }
+.pestanas { display: flex; gap: 6px; margin-bottom: 12px; }
+.pestanas button { border: 1px solid var(--borde); background: var(--tarjeta); border-radius: 99px; padding: 5px 12px; cursor: pointer; font-size: 12.5px; color: var(--texto-2); }
+.pestanas button.activo { background: var(--texto); color: var(--superficie); border-color: var(--texto); }
+.telefono { background: var(--wa-fondo); border-radius: 12px; padding: 14px; max-height: 520px; overflow: auto; }
+.burbuja { background: var(--wa); border-radius: 10px 10px 10px 2px; padding: 10px 12px; max-width: 520px; box-shadow: 0 1px 1px rgba(0,0,0,.08);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }
+.miniaturas { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-top: 14px; }
+.miniaturas a { display: block; border: 1px solid var(--borde); border-radius: 8px; overflow: hidden; background: #fff; aspect-ratio: 3 / 4; }
+.miniaturas img { width: 100%; height: 100%; object-fit: contain; object-position: top; display: block; }
+.miniaturas span { display: block; font-size: 11.5px; color: var(--texto-3); margin-top: 4px; text-align: center; }
+.nada { color: var(--texto-3); text-align: center; padding: 40px 10px; }
+form .campo { margin-bottom: 14px; }
+label { display: block; font-weight: 600; margin-bottom: 5px; font-size: 13px; }
+.ayuda { color: var(--texto-3); font-size: 12px; margin-top: 4px; }
+input[type=text], input[type=password], input[type=number], select, textarea {
+  width: 100%; padding: 9px 11px; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); }
+input:focus, select:focus, textarea:focus, .btn:focus-visible, nav button:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+textarea { min-height: 70px; resize: vertical; }
+.opciones { display: flex; gap: 8px; flex-wrap: wrap; }
+.opcion { border: 1px solid var(--borde); border-radius: 9px; padding: 10px 12px; cursor: pointer; flex: 1; min-width: 200px; display: flex; gap: 10px; align-items: flex-start; }
+.opcion:has(input:checked) { border-color: var(--acento); background: var(--acento-suave); }
+.opcion input { margin-top: 3px; }
+.opcion small { display: block; color: var(--texto-3); font-weight: 400; }
+.candidatas { margin-top: 8px; display: grid; gap: 6px; }
+.candidatas button { text-align: left; border: 1px dashed var(--borde); background: var(--superficie); border-radius: 8px; padding: 8px 10px; cursor: pointer; overflow-wrap: anywhere; }
+.candidatas button:hover { border-color: var(--acento); }
+.dos { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 640px) { .dos { grid-template-columns: 1fr; } }
+.interruptor { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; }
+.pie-form { position: sticky; bottom: 0; background: var(--fondo); padding: 12px 0; display: flex; gap: 10px; align-items: center; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--texto); color: var(--superficie);
+  padding: 10px 16px; border-radius: 10px; opacity: 0; transition: .2s; pointer-events: none; z-index: 20; max-width: 90vw; }
+.toast.ver { opacity: 1; transform: translateX(-50%); }
+.oculto { display: none !important; }
+.tarea { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.tarea input { width: 80px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="barra">
+    <div class="logo" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+    </div>
+    <div class="titulo"><h1>Corte de Oportunidades MDY</h1><span id="version">—</span></div>
+    <nav>
+      <button data-vista="inicio" class="activo">Inicio</button>
+      <button data-vista="config">Configuración</button>
+      <button data-vista="registro">Registro</button>
+    </nav>
+    <button class="salir" id="salir" title="Cerrar el programa">Cerrar</button>
+  </div>
+</header>
+
+<main>
+  <!-- ============================================================ INICIO -->
+  <section class="vista activa" id="v-inicio">
+    <div id="error-global" class="aviso error oculto"><div class="icono">⚠️</div><div class="cuerpo"><b>No se pudo leer la configuración</b><span id="error-texto"></span></div></div>
+
+    <div id="aviso-pendiente" class="aviso pendiente oculto">
+      <div class="icono">🧪</div>
+      <div class="cuerpo">
+        <b>Corte enviado de prueba, esperando tu confirmación</b>
+        <span id="pend-detalle"></span>
+      </div>
+      <div class="fila">
+        <button class="btn bueno" data-accion="confirmar" id="btn-confirmar">Confirmar y enviar</button>
+        <button class="btn peligro" data-accion="descartar">Descartar</button>
+      </div>
+    </div>
+
+    <div class="grilla">
+      <div>
+        <div class="tarjeta">
+          <h2>Enviar el corte</h2>
+          <p class="sub" id="sub-enviar">Busca el correo más reciente, arma el corte y lo envía por WhatsApp.</p>
+          <div class="fila">
+            <button class="btn primario grande" data-accion="ejecutar" id="btn-ejecutar">Buscar correo y enviar prueba</button>
+            <button class="btn" data-accion="generar" title="Arma el corte y las imágenes sin enviar nada">Generar sin enviar</button>
+          </div>
+          <div class="fila" style="margin-top:10px">
+            <button class="enlace" data-accion="reenviar" title="Vuelve a procesar el último correo aunque ya se haya enviado">Reenviar el último corte</button>
+            <span style="color:var(--texto-3)">·</span>
+            <button class="enlace" data-accion="autoprueba" title="Prueba el programa con datos inventados; no envía nada">Probar el programa</button>
+          </div>
+        </div>
+
+        <div class="tarjeta">
+          <h2>Actividad</h2>
+          <div class="estado-trabajo" id="estado-trabajo"><span style="color:var(--texto-3)">Sin actividad todavía.</span></div>
+          <div class="consola" id="consola"><span class="vacio">Aquí verás lo que hace el programa.</span></div>
+        </div>
+
+        <div class="tarjeta">
+          <h2>Lista de verificación</h2>
+          <p class="sub">Lo necesario para que el envío funcione.</p>
+          <ul class="lista" id="checklist"></ul>
+        </div>
+
+        <div class="tarjeta">
+          <h2>Envío automático</h2>
+          <p class="sub">Una tarea de Windows revisa el correo cada cierto tiempo mientras tu sesión esté abierta (no requiere administrador).</p>
+          <div class="tarea">
+            <span id="chip-tarea" class="chip no"><span class="punto"></span>—</span>
+            <label for="minutos" style="margin:0;font-weight:500">cada</label>
+            <input type="number" id="minutos" min="5" max="720" value="30"> <span>min</span>
+            <button class="btn" id="btn-programar">Programar</button>
+            <button class="btn peligro" id="btn-desprogramar">Quitar</button>
+          </div>
+          <p class="ayuda" id="ayuda-tarea"></p>
+        </div>
+      </div>
+
+      <div>
+        <div class="tarjeta">
+          <h2>Vista previa</h2>
+          <p class="sub" id="sub-preview">Así se verá el mensaje en WhatsApp.</p>
+          <div class="pestanas">
+            <button data-prev="ultimo" class="activo">Último corte</button>
+            <button data-prev="pendiente" id="tab-pend" class="oculto">Pendiente de confirmar</button>
+          </div>
+          <div id="preview"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================================================ CONFIG -->
+  <section class="vista" id="v-config">
+    <form id="form-config" autocomplete="off">
+      <div class="tarjeta">
+        <h2>Correo</h2>
+        <p class="sub">De dónde se lee el correo "OPORTUNIDADES DE MIGRACION…".</p>
+        <div class="campo opciones">
+          <label class="opcion"><input type="radio" name="origen" value="thunderbird"><span>Thunderbird<small>Lee la bandeja guardada en esta PC. No pide contraseña.</small></span></label>
+          <label class="opcion"><input type="radio" name="origen" value="imap"><span>Servidor (IMAP)<small>Se conecta directo al correo con usuario y contraseña.</small></span></label>
+        </div>
+        <div id="campos-tb">
+          <div class="campo">
+            <label for="thunderbird_carpeta">Bandeja de Thunderbird</label>
+            <div class="fila"><input type="text" id="thunderbird_carpeta" name="thunderbird_carpeta" placeholder="auto" style="flex:1;min-width:240px">
+              <button type="button" class="btn" id="btn-detectar">Detectar</button></div>
+            <p class="ayuda">Escribe <b>auto</b> para que el programa la busque, o elige una de las encontradas.</p>
+            <div class="candidatas" id="candidatas"></div>
+          </div>
+        </div>
+        <div id="campos-imap" class="dos">
+          <div class="campo"><label for="servidor_imap">Servidor</label><input type="text" id="servidor_imap" name="servidor_imap" placeholder="mail.tuempresa.com"></div>
+          <div class="campo"><label for="usuario">Usuario</label><input type="text" id="usuario" name="usuario"></div>
+          <div class="campo"><label for="password">Contraseña</label><input type="password" id="password" name="password" placeholder="(sin cambios)"><p class="ayuda" id="ayuda-password"></p></div>
+        </div>
+      </div>
+
+      <div class="tarjeta">
+        <h2>Planilla de personal</h2>
+        <p class="sub">El dashboard de Excel (se lee solo la hoja CRUCE: nombres, campañas y supervisores).</p>
+        <div class="campo"><label for="personal_archivo">Archivo</label>
+          <input type="text" id="personal_archivo" name="personal_archivo" placeholder="personal/Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY.xlsx">
+          <p class="ayuda">Ruta completa, o relativa a la carpeta del programa. <span id="ayuda-personal"></span></p></div>
+      </div>
+
+      <div class="tarjeta">
+        <h2>WhatsApp</h2>
+        <p class="sub">Cuenta de WhatsApp Business (Cloud API de Meta).</p>
+        <div class="dos">
+          <div class="campo"><label for="phone_number_id">ID del número emisor</label><input type="text" id="phone_number_id" name="phone_number_id"><p class="ayuda">"Phone number ID" en el panel de Meta.</p></div>
+          <div class="campo"><label for="token">Token de acceso</label><input type="password" id="token" name="token" placeholder="(sin cambios)"><p class="ayuda" id="ayuda-token"></p></div>
+        </div>
+        <div class="campo">
+          <label class="interruptor"><input type="checkbox" id="confirmar" name="confirmar"> Enviar primero una prueba y esperar mi confirmación</label>
+          <p class="ayuda">Cada corte nuevo llega primero solo al número de prueba; se envía a los destinatarios cuando lo confirmas.</p>
+        </div>
+        <div class="dos">
+          <div class="campo"><label for="numero_prueba">Número de prueba</label><input type="text" id="numero_prueba" name="numero_prueba" placeholder="51987654321"><p class="ayuda">Tu número, con código de país, sin + ni espacios.</p></div>
+          <div class="campo"><label for="modo">Tipo de mensaje</label>
+            <select id="modo" name="modo"><option value="texto">Texto completo e imágenes</option><option value="plantilla">Plantilla aprobada (resumen)</option></select>
+            <p class="ayuda">Texto e imágenes solo llegan si el destinatario escribió en las últimas 24 h.</p></div>
+        </div>
+        <div class="campo"><label for="destinatarios">Destinatarios</label>
+          <textarea id="destinatarios" name="destinatarios" placeholder="51987654321&#10;51912345678"></textarea>
+          <p class="ayuda">Un número por línea, con código de país.</p></div>
+      </div>
+
+      <div class="pie-form">
+        <button class="btn primario" type="submit">Guardar configuración</button>
+        <span class="ayuda" id="ruta-config"></span>
+      </div>
+    </form>
+  </section>
+
+  <!-- ============================================================ REGISTRO -->
+  <section class="vista" id="v-registro">
+    <div class="tarjeta">
+      <div class="fila" style="justify-content:space-between">
+        <div><h2>Registro</h2><p class="sub" style="margin:0">Últimas líneas de log.txt (todas las ejecuciones, también las de la tarea programada).</p></div>
+        <div class="fila"><button class="btn" id="btn-log">Actualizar</button><button class="btn" id="btn-carpeta">Abrir carpeta del programa</button></div>
+      </div>
+      <div class="consola" id="log" style="height:60vh;margin-top:14px"></div>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+let estado = null, vistaPrev = "ultimo", desde = 0, sondeo = null, ultimaAccion = null;
+
+async function api(ruta, datos) {
+  const r = await fetch(ruta, datos === undefined ? { headers: { "X-Token": TOKEN } } :
+    { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(datos) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.mensaje || j.error || r.statusText);
+  return j;
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("ver"); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("ver"), 3200); }
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function wa(texto) {   // formato de WhatsApp: *negrita* _cursiva_ ~tachado~
+  return esc(texto).replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/(^|[\s(])_([^_\n]+)_/g, "$1<i>$2</i>").replace(/~([^~\n]+)~/g, "<s>$1</s>");
+}
+const fecha = s => { const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)/.exec(s || ""); return m ? `${m[3]}/${m[2]} ${m[4]}` : (s || ""); };
+const img = (carpeta, nombre) => `/img/${carpeta}/${encodeURIComponent(nombre)}?t=${TOKEN}&v=${Date.now()}`;
+const NOMBRES = { "corte_resumen.png": "Resumen", "corte_ranking.png": "Ranking", "corte_supervisores.png": "Supervisores", "corte_equipos.png": "Asesores por supervisor" };
+
+// ------------------------------------------------------------ navegación
+$$("nav button").forEach(b => b.onclick = () => {
+  $$("nav button").forEach(x => x.classList.toggle("activo", x === b));
+  $$(".vista").forEach(v => v.classList.toggle("activa", v.id === "v-" + b.dataset.vista));
+  if (b.dataset.vista === "registro") cargarLog();
+  if (b.dataset.vista === "config") llenarConfig();
+});
+function irA(vista) { $(`nav button[data-vista="${vista}"]`).click(); }
+$$(".pestanas button").forEach(b => b.onclick = () => { vistaPrev = b.dataset.prev; pintarPreview(); });
+
+// ------------------------------------------------------------ estado
+async function refrescar() {
+  try {
+    estado = await api("/api/estado");
+    $("#error-global").classList.add("oculto");
+  } catch (e) {
+    $("#error-texto").textContent = " " + e.message; $("#error-global").classList.remove("oculto"); return;
+  }
+  const c = estado.config;
+  $("#version").textContent = `versión ${estado.version} · ${estado.enviados} corte(s) enviados`;
+  // botón principal según el modo
+  $("#btn-ejecutar").textContent = c.confirmar ? "Buscar correo y enviar prueba" : "Buscar correo y enviar";
+  $("#sub-enviar").textContent = c.confirmar
+    ? `Busca el correo más reciente, arma el corte y lo envía solo a tu número de prueba${c.numero_prueba ? " (" + c.numero_prueba + ")" : ""}. Después lo confirmas.`
+    : `Busca el correo más reciente, arma el corte y lo envía directo a ${c.destinatarios.length} destinatario(s).`;
+  // pendiente
+  const p = estado.pendiente;
+  $("#aviso-pendiente").classList.toggle("oculto", !p);
+  $("#tab-pend").classList.toggle("oculto", !p);
+  if (p) {
+    $("#pend-detalle").textContent = `Corte del ${fecha(p.corte)} · prueba enviada el ${fecha(p.creado)} a ${c.numero_prueba}. Revisa tu WhatsApp y confirma para enviarlo a ${c.destinatarios.length} destinatario(s).`;
+    $("#btn-confirmar").textContent = `Confirmar y enviar a ${c.destinatarios.length}`;
+  } else if (vistaPrev === "pendiente") vistaPrev = "ultimo";
+  // tarea programada
+  const chip = $("#chip-tarea");
+  if (estado.tarea === null) { chip.className = "chip no"; chip.innerHTML = '<span class="punto"></span>Solo en Windows'; }
+  else { chip.className = "chip " + (estado.tarea ? "si" : "no"); chip.innerHTML = `<span class="punto"></span>${estado.tarea ? "Programado" : "No programado"}`; }
+  $("#ayuda-tarea").textContent = c.confirmar ? "Con la confirmación activada, cada corte nuevo te llegará de prueba y quedará esperando aquí (o en CONFIRMAR_ENVIO.bat)." : "";
+  pintarChecklist(); pintarPreview();
+  $("#ruta-config").textContent = "Se guarda en " + estado.carpeta;
+}
+
+function pintarChecklist() {
+  const c = estado.config, items = [];
+  const it = (ok, titulo, det, accion) => items.push(`<li><span class="marca ${ok === null ? "info" : ok ? "si" : "no"}">${ok === null ? "i" : ok ? "✓" : "✕"}</span><span>${titulo}${accion && !ok ? ` · <button class="enlace" data-ir="config">configurar</button>` : ""}</span><span class="det">${esc(det)}</span></li>`);
+  if (c.origen === "thunderbird") it(true, "Correo desde Thunderbird", c.thunderbird_auto ? "detección automática" : c.thunderbird_carpeta);
+  else it(Boolean(c.servidor_imap && c.usuario && c.password), "Correo por IMAP", c.servidor_imap || "falta el servidor", true);
+  it(c.personal_existe, "Planilla de personal", c.personal_existe ? c.personal_archivo : "no se encontró el archivo", true);
+  it(Boolean(c.phone_number_id && !/^1234567890/.test(c.phone_number_id)), "ID del número de WhatsApp", c.phone_number_id || "falta", true);
+  it(c.token, "Token de WhatsApp", c.token ? "configurado" : "falta", true);
+  if (c.confirmar) it(Boolean(c.numero_prueba && c.numero_prueba !== "51900000000"), "Número de prueba", c.numero_prueba || "falta", true);
+  it(c.destinatarios.length > 0, "Destinatarios", c.destinatarios.length + " número(s)", true);
+  if (c.modo === "texto") it(null, "Regla de 24 h de WhatsApp", "escribe primero al número de la empresa");
+  $("#checklist").innerHTML = items.join("");
+  $$("#checklist [data-ir]").forEach(b => b.onclick = () => irA(b.dataset.ir));
+}
+
+function pintarPreview() {
+  $$(".pestanas button").forEach(b => b.classList.toggle("activo", b.dataset.prev === vistaPrev));
+  let texto, imgs, carpeta, sub;
+  if (vistaPrev === "pendiente" && estado.pendiente) {
+    texto = estado.pendiente_texto; imgs = estado.pendiente.imagenes || []; carpeta = "pendiente";
+    sub = "Lo que recibirán los destinatarios al confirmar.";
+  } else {
+    texto = estado.ultimo.texto; imgs = estado.ultimo.imagenes; carpeta = "salida";
+    sub = estado.ultimo.fecha ? `Generado el ${estado.ultimo.fecha}.` : "Todavía no se generó ningún corte.";
+  }
+  $("#sub-preview").textContent = sub;
+  if (!texto) { $("#preview").innerHTML = `<div class="nada">Aún no hay un corte.<br>Pulsa <b>Generar sin enviar</b> para verlo aquí.</div>`; return; }
+  $("#preview").innerHTML = `<div class="telefono"><div class="burbuja">${wa(texto)}</div></div>
+    <div class="miniaturas">${imgs.map(n => `<div><a href="${img(carpeta, n)}" target="_blank" rel="noopener" title="Abrir en grande"><img src="${img(carpeta, n)}" alt="${esc(NOMBRES[n] || n)}" loading="lazy"></a><span>${esc(NOMBRES[n] || n)}</span></div>`).join("")}</div>
+    ${carpeta === "salida" && estado.ultimo.csv ? `<p class="ayuda" style="margin-top:12px"><a class="enlace" href="/csv?t=${TOKEN}">Descargar asesores por supervisor (CSV para Excel)</a></p>` : ""}`;
+}
+
+// ------------------------------------------------------------ acciones
+const TITULOS = { ejecutar: "Buscando correo y enviando", generar: "Generando el corte", confirmar: "Enviando a los destinatarios",
+  descartar: "Descartando el corte pendiente", reenviar: "Reenviando el último corte", autoprueba: "Probando el programa",
+  programar: "Programando la tarea", desprogramar: "Quitando la tarea" };
+const CONFIRMAR = { confirmar: () => `¿Enviar el corte a los ${estado.config.destinatarios.length} destinatario(s)?`,
+  descartar: () => "¿Descartar el corte pendiente? No se enviará.", reenviar: () => "¿Volver a procesar y enviar el último corte, aunque ya se haya enviado?" };
+
+async function accion(nombre, extra = {}) {
+  if (CONFIRMAR[nombre] && !confirm(CONFIRMAR[nombre]())) return;
+  try { await api("/api/accion", { accion: nombre, ...extra }); }
+  catch (e) { toast(e.message); return; }
+  ultimaAccion = nombre; desde = 0; $("#consola").innerHTML = ""; bloquear(true);
+  $("#estado-trabajo").innerHTML = `<span class="giro"></span>${TITULOS[nombre] || nombre}…`;
+  if (window.innerWidth < 920) $("#consola").scrollIntoView({ behavior: "smooth", block: "center" });
+  clearInterval(sondeo); sondeo = setInterval(seguir, 600);
+}
+async function seguir() {
+  let t; try { t = await api("/api/trabajo?desde=" + desde); } catch { return; }
+  if (t.lineas.length) {
+    const con = $("#consola"), abajo = con.scrollTop + con.clientHeight >= con.scrollHeight - 30;
+    con.insertAdjacentHTML("beforeend", t.lineas.map(l => esc(l)).join("\n") + "\n");
+    desde = t.total; if (abajo) con.scrollTop = con.scrollHeight;
+  }
+  if (!t.en_curso) {
+    clearInterval(sondeo); bloquear(false);
+    $("#estado-trabajo").innerHTML = t.ok
+      ? `<span class="marca si">✓</span>${TITULOS[t.accion] || t.accion}: terminado a las ${t.fin}`
+      : `<span class="marca no">✕</span>${TITULOS[t.accion] || t.accion}: hubo un problema (mira el detalle abajo)`;
+    toast(t.ok ? "Listo" : "Terminó con un problema");
+    await refrescar();
+    if (t.ok && estado.pendiente && ["ejecutar", "reenviar"].includes(t.accion)) { vistaPrev = "pendiente"; pintarPreview(); }
+  }
+}
+function bloquear(si) { $$("[data-accion], #btn-programar, #btn-desprogramar").forEach(b => b.disabled = si); }
+$$("[data-accion]").forEach(b => b.onclick = () => accion(b.dataset.accion));
+$("#btn-programar").onclick = () => accion("programar", { minutos: +$("#minutos").value || 30 });
+$("#btn-desprogramar").onclick = () => accion("desprogramar");
+
+// ------------------------------------------------------------ configuración
+function llenarConfig() {
+  if (!estado) return;
+  const c = estado.config, f = $("#form-config");
+  f.origen.value = c.origen;
+  for (const k of ["thunderbird_carpeta", "servidor_imap", "usuario", "personal_archivo", "phone_number_id", "numero_prueba", "modo"]) f[k].value = c[k] ?? "";
+  if (c.thunderbird_auto) f.thunderbird_carpeta.value = "auto";
+  f.destinatarios.value = c.destinatarios.join("\n");
+  f.confirmar.checked = c.confirmar;
+  f.token.value = ""; f.password.value = "";
+  $("#ayuda-token").textContent = c.token ? "Ya hay un token guardado. Déjalo vacío para no cambiarlo." : "Se guarda en credenciales.env, nunca en config.yaml.";
+  $("#ayuda-password").textContent = c.password ? "Ya hay una contraseña guardada." : "Se guarda en credenciales.env.";
+  $("#ayuda-personal").textContent = c.personal_existe ? "✓ Encontrado." : "✕ No se encontró ese archivo.";
+  mostrarOrigen();
+}
+function mostrarOrigen() { const tb = $("#form-config").origen.value !== "imap"; $("#campos-tb").classList.toggle("oculto", !tb); $("#campos-imap").classList.toggle("oculto", tb); }
+$$("input[name=origen]").forEach(r => r.onchange = mostrarOrigen);
+$("#btn-detectar").onclick = async () => {
+  const caja = $("#candidatas"); caja.innerHTML = '<span class="ayuda">Buscando…</span>';
+  const lista = await api("/api/thunderbird").catch(() => []);
+  caja.innerHTML = lista.length ? lista.map(x => `<button type="button" data-ruta="${esc(x.ruta)}">${esc(x.ruta)} <span class="ayuda">(${x.mb} MB)</span></button>`).join("")
+    : '<span class="ayuda">No encontré bandejas de Thunderbird en esta PC. Abre Thunderbird al menos una vez.</span>';
+  $$("#candidatas button").forEach(b => b.onclick = () => { $("#thunderbird_carpeta").value = b.dataset.ruta; toast("Bandeja elegida. Recuerda guardar."); });
+};
+$("#form-config").onsubmit = async ev => {
+  ev.preventDefault();
+  const f = ev.target, datos = Object.fromEntries(new FormData(f));
+  datos.confirmar = f.confirmar.checked;
+  datos.destinatarios = f.destinatarios.value.split(/[\s,;]+/).filter(Boolean);
+  try { await api("/api/config", datos); toast("Configuración guardada"); await refrescar(); llenarConfig(); }
+  catch (e) { toast("No se pudo guardar: " + e.message); }
+};
+
+// ------------------------------------------------------------ registro y salida
+async function cargarLog() {
+  const r = await api("/api/log").catch(() => ({ lineas: [] }));
+  const l = $("#log"); l.textContent = r.lineas.join("\n") || "log.txt está vacío."; l.scrollTop = l.scrollHeight;
+}
+$("#btn-log").onclick = cargarLog;
+$("#btn-carpeta").onclick = async () => { const r = await api("/api/abrir-carpeta", {}).catch(() => ({})); if (!r.ok) toast("Solo disponible en Windows"); };
+$("#salir").onclick = async () => {
+  if (!confirm("¿Cerrar el programa? La tarea programada (si la hay) sigue funcionando.")) return;
+  await api("/api/salir", {}).catch(() => {});
+  document.body.innerHTML = '<main><div class="tarjeta" style="max-width:480px;margin:60px auto;text-align:center"><h2>Programa cerrado</h2><p class="sub">Puedes cerrar esta pestaña. Para volver, abre CorteOportunidades.exe.</p></div></main>';
+};
+setInterval(() => api("/api/latido").catch(() => {}), 20000);
+
+refrescar().then(async () => { const t = await api("/api/trabajo").catch(() => null); if (t && t.en_curso) { bloquear(true); clearInterval(sondeo); sondeo = setInterval(seguir, 600); } });
+</script>
+</body>
+</html>

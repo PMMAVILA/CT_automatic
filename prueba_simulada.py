@@ -9,6 +9,7 @@ ejecuta reporte.py dos veces (octubre y noviembre) para validar el historial.
 from __future__ import annotations
 
 import email.encoders
+import os
 import random
 import shutil
 import sys
@@ -144,6 +145,76 @@ def verificar_deteccion_thunderbird(tmp: Path, correo: bytes) -> None:
         assert sola == externa / "INBOX", sola
 
 
+def verificar_interfaz(tmp: Path) -> None:
+    """La interfaz local: token obligatorio, estado, guardar configuración y una acción."""
+    import json as _json
+    import time
+    import urllib.error
+    import urllib.request
+
+    import interfaz
+
+    config = tmp / "config_ui.yaml"
+    shutil.copy(tmp / "config.yaml", config)
+    app, servidor, url = interfaz.iniciar(config)
+    base = url.split("/?")[0]
+
+    def pedir(ruta, datos=None, token=True):
+        req = urllib.request.Request(base + ruta, method="POST" if datos is not None else "GET",
+                                     data=None if datos is None else _json.dumps(datos).encode(),
+                                     headers={"X-Token": app.token} if token else {})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    try:
+        assert pedir("/api/estado", token=False)[0] == 403, "la API no debe responder sin token"
+        assert pedir("/", token=False)[0] == 403
+        codigo, html = pedir("/?t=" + app.token, token=False)
+        assert codigo == 200 and app.token.encode() in html and b"__TOKEN__" not in html
+        assert pedir("/img/salida/..%2Fconfig.yaml")[0] == 404, "no debe servir archivos fuera de las imágenes"
+
+        e = _json.loads(pedir("/api/estado")[1])
+        assert e["ultimo"]["texto"] and "corte_resumen.png" in e["ultimo"]["imagenes"]
+        assert e["ultimo"]["imagenes"][0] == "corte_resumen.png", e["ultimo"]["imagenes"]
+        assert pedir("/img/salida/corte_resumen.png")[1][:4] == b"\x89PNG"
+
+        # Guardar configuración: números limpiados y el token va a credenciales.env, no a config
+        cred = reporte.BASE / "credenciales.env"
+        respaldo = cred.read_bytes() if cred.exists() else None
+        try:
+            datos = {"numero_prueba": "+51 900 000 009", "destinatarios": ["51 911", "", "+51922"],
+                     "confirmar": True, "thunderbird_carpeta": "C:\\Users\\x\\INBOX", "token": "tok-de-prueba"}
+            assert pedir("/api/config", datos)[0] == 200
+            guardado = yaml.safe_load(config.read_text(encoding="utf-8"))
+            assert guardado["whatsapp"]["numero_prueba"] == "51900000009"
+            assert guardado["whatsapp"]["destinatarios"] == ["51911", "51922"]
+            assert guardado["correo"]["thunderbird_carpeta"] == "C:/Users/x/INBOX"
+            assert "tok-de-prueba" not in config.read_text(encoding="utf-8")
+            assert "WHATSAPP_TOKEN=tok-de-prueba" in cred.read_text(encoding="utf-8")
+        finally:
+            os.environ.pop("WHATSAPP_TOKEN", None)
+            if respaldo is None:
+                cred.unlink(missing_ok=True)
+            else:
+                cred.write_bytes(respaldo)
+
+        # Una acción a la vez, con su salida
+        assert pedir("/api/accion", {"accion": "borrar_todo"})[0] == 409
+        assert pedir("/api/accion", {"accion": "descartar"})[0] == 200
+        for _ in range(100):
+            t = _json.loads(pedir("/api/trabajo")[1])
+            if not t["en_curso"]:
+                break
+            time.sleep(0.1)
+        assert t["ok"] and any("pendiente" in l for l in t["lineas"]), t
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
 def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="corte_"))
     cfg = yaml.safe_load((reporte.RECURSOS / "config.ejemplo.yaml").read_text(encoding="utf-8"))
@@ -223,6 +294,7 @@ def main() -> None:
     assert "customer_id" not in eq.columns
     verificar_supervisores()
     verificar_deteccion_thunderbird(tmp, buzon[1])
+    verificar_interfaz(tmp)
 
     # Envío de prueba → confirmación (whatsapp.confirmar: true)
     PRUEBA, DEST = "51900000001", ["51900000002", "51900000003"]

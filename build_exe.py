@@ -50,7 +50,8 @@ def main() -> int:
         "--noconfirm", "--clean", "--paths", str(AQUI),
         "--distpath", str(build / "exe"), "--workpath", str(build), "--specpath", str(build),
         "--add-data", f"{AQUI / 'config.ejemplo.yaml'}{os.pathsep}.",
-        "--hidden-import", "prueba_simulada", "--hidden-import", "openpyxl",
+        "--add-data", f"{AQUI / 'interfaz.html'}{os.pathsep}.",
+        "--hidden-import", "prueba_simulada", "--hidden-import", "interfaz", "--hidden-import", "openpyxl",
         *[x for m in EXCLUIR for x in ("--exclude-module", m)],
     ]
     if (AQUI / "icono.ico").exists():

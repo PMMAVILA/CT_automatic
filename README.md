@@ -38,9 +38,10 @@ En `credenciales.env` junto al `.exe` (formato `CLAVE=valor`) o como variables d
 
 ```bash
 pip install -r requirements.txt
+python reporte.py                         # abre la interfaz en el navegador (= doble clic en el .exe)
 python prueba_simulada.py                 # prueba con datos inventados; debe terminar en "OK —"
 python reporte.py --prueba                # busca el correo real, no envía
-python reporte.py                         # con confirmar: true → prueba a numero_prueba y pregunta
+python reporte.py --consola               # sin interfaz; con confirmar: true → prueba a numero_prueba
 python reporte.py --confirmar             # envía a los destinatarios el corte probado
 python reporte.py --descartar             # no lo envía
 python reporte.py --programar 30          # tarea de Windows cada 30 min (sin administrador)

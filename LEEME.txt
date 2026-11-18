@@ -22,34 +22,34 @@ Se crean solos al usarlo:
 
 Primeros pasos
 --------------
-1. Bandeja de Thunderbird: con "thunderbird_carpeta: auto" (viene así) el programa
-   la busca solo. Si encuentra varias, al ejecutarlo con doble clic te muestra la
-   lista, eliges el número y queda guardada en config.yaml.
-   Si quieres ponerla a mano: Thunderbird > Configuración de cuentas >
-   Configuración del servidor > "Directorio local", agrega /INBOX al final
-   (o /INBOX.sbd/NombreSubcarpeta) y usa / en lugar de \.
-2. Copia el dashboard a la carpeta personal\ (o cambia "personal_archivo").
-3. Prueba sin enviar nada: abre una ventana de comandos en esta carpeta
-   (en la barra de direcciones del Explorador escribe cmd y Enter) y ejecuta:
-       CorteOportunidades.exe --prueba
-   Revisa salida\corte.txt y las imágenes.
-4. Pon el token en credenciales.env y los números en config.yaml (whatsapp):
-   "numero_prueba" = tu número; "destinatarios" = quienes reciben el corte.
-5. Envío de prueba: ejecuta CorteOportunidades.exe (doble clic). El corte llega
-   SOLO a numero_prueba con el aviso "ENVÍO DE PRUEBA". Revísalo en tu WhatsApp
-   y en la ventana responde:  S = enviarlo a los destinatarios,
-   D = descartarlo,  Enter = dejarlo pendiente.
-   (Para que te llegue, escríbele antes al número de WhatsApp de la empresa.)
-6. Programa el envío automático cada 30 minutos (no requiere administrador):
-       CorteOportunidades.exe --programar 30
-   Para quitarlo:  CorteOportunidades.exe --desprogramar
-   Con cada corte nuevo te llega la prueba; para enviarlo a todos, doble clic en
-   CONFIRMAR_ENVIO.bat (o DESCARTAR_ENVIO.bat para no enviarlo).
-   Si prefieres que se envíe directo, pon "confirmar: false" en config.yaml.
+Haz doble clic en CorteOportunidades.exe: se abre la interfaz en tu navegador
+(solo en esta PC; queda una ventana negra minimizada, no la cierres mientras
+la uses). Todo se hace desde ahí:
+
+1. Configuración:
+   - Correo: elige Thunderbird y deja "auto", o pulsa "Detectar" y elige tu
+     bandeja (la carpeta donde llegan los correos de Oportunidades).
+   - Planilla de personal: copia el dashboard a la carpeta personal\ o
+     escribe dónde está.
+   - WhatsApp: ID del número emisor, token, tu número de prueba y los
+     destinatarios. Pulsa "Guardar configuración".
+   La "Lista de verificación" de Inicio te dice qué falta.
+2. Inicio > "Generar sin enviar": arma el corte y lo muestra en la vista
+   previa (texto como en WhatsApp y las 4 imágenes). No envía nada.
+3. Inicio > "Buscar correo y enviar prueba": el corte llega SOLO a tu número
+   de prueba. Revísalo en tu WhatsApp y pulsa "Confirmar y enviar" (o
+   "Descartar"). Para que te llegue, escríbele antes al número de WhatsApp de
+   la empresa (regla de 24 horas de WhatsApp).
+4. Envío automático: pon cada cuántos minutos y pulsa "Programar". Con cada
+   corte nuevo te llega la prueba; confírmala desde la interfaz o con doble
+   clic en CONFIRMAR_ENVIO.bat (DESCARTAR_ENVIO.bat para no enviarlo).
+   Si prefieres que se envíe directo, desmarca "Enviar primero una prueba".
 
 Otras opciones
 --------------
-  CorteOportunidades.exe                  busca el último correo y envía la prueba (o el corte si confirmar: false)
+  CorteOportunidades.exe                  abre la interfaz (lo mismo que doble clic)
+  CorteOportunidades.exe --consola        busca el último correo y envía la prueba, sin interfaz
+  CorteOportunidades.exe --prueba         arma el corte sin enviar nada
   CorteOportunidades.exe --eml correo.eml --prueba
   CorteOportunidades.exe --archivo OPORTUNIDADES_..._14.xlsx --prueba
   CorteOportunidades.exe --reenviar       vuelve a enviar el último corte
