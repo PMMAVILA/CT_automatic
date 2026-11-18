@@ -13,7 +13,7 @@ Contenido
   config.ejemplo.yaml      copia de referencia, no se usa
 
 Se crean solos al usarlo:
-  salida\                  Excel descargado, corte.txt y las 2 imágenes
+  salida\                  Excel descargado, corte.txt y las imágenes
   historial.csv            acumulado para comparar contra el mes anterior
   procesados.json          correos ya enviados (para no repetir)
   log.txt                  registro de cada ejecución

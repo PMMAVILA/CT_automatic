@@ -25,7 +25,7 @@ correo:
 
 excel:
   hoja: BASE                         # hoja con los registros en el Excel que llega
-  # Planilla de personal (CODIGO → NOMBRE, POSICION). Puede ser tu mismo
+  # Planilla de personal (CODIGO → NOMBRE, POSICION, SUPERVISOR). Puede ser tu mismo
   # dashboard: se lee solo la hoja CRUCE. Ruta absoluta o relativa a esta carpeta.
   personal_archivo: personal/Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY.xlsx
   personal_hoja: CRUCE
@@ -39,7 +39,7 @@ reporte:
   historial: historial.csv           # acumulado de todos los cortes (para "vs mes anterior")
   top: 5                             # asesores en cada ranking
   top_motivos: 3                     # motivos de desperdicio en el texto
-  imagenes: true                     # enviar las 2 imágenes (resumen y ranking)
+  imagenes: true                     # enviar las imágenes (resumen, ranking y supervisores)
 
 whatsapp:
   # WhatsApp Business Cloud API (oficial de Meta)

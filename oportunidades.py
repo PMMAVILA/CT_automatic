@@ -1,7 +1,7 @@
 """Cálculos del corte de OPORTUNIDADES FC PREMIUM MDY.
 
 Reproduce los indicadores del dashboard de Excel (hojas DASHBOARD, RANKING y
-MOTIVOS DESPERDICIO) a partir de la hoja BASE que llega por correo y de la
+MOTIVOS DESPERDICIO) y el ranking por supervisor a partir de la hoja BASE que llega por correo y de la
 planilla de personal (hoja CRUCE).
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ CUMPLIDA = "OPORTUNIDAD CUMPLIDA"
 DESPERDICIADA = "OPORTUNIDAD DESPERDICIADA"
 MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
          "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+SIN_SUPERVISOR = "Sin supervisor"
 # Columnas que se guardan en el historial (sin datos del cliente)
 COLS_HISTORIAL = ["nro_interaccion", "asesor", "dia_registro", "fecha_hora",
                   "campana", "clase", "subclase", "oportunidad"]
@@ -41,12 +42,17 @@ def cargar_base(ruta: Path, hoja: str | int = "BASE") -> pd.DataFrame:
 
 
 def cargar_personal(ruta: Path | None, hoja: str = "CRUCE") -> pd.DataFrame:
-    """CODIGO → NOMBRE, POSICION (planilla de personal)."""
+    """CODIGO → NOMBRE, POSICION, SUPERVISOR (planilla de personal).
+    La columna SUPERVISOR es opcional."""
     if not ruta or not Path(ruta).exists():
-        return pd.DataFrame(columns=["NOMBRE", "POSICION"])
-    p = pd.read_excel(ruta, sheet_name=hoja, usecols=["CODIGO", "NOMBRE", "POSICION"])
+        return pd.DataFrame(columns=["NOMBRE", "POSICION", "SUPERVISOR"])
+    p = pd.read_excel(ruta, sheet_name=hoja,
+                      usecols=lambda c: c in {"CODIGO", "NOMBRE", "POSICION", "SUPERVISOR"})
+    if "SUPERVISOR" not in p:
+        p["SUPERVISOR"] = pd.NA
     p["CODIGO"] = p["CODIGO"].astype(str).str.strip()
-    p["NOMBRE"] = p["NOMBRE"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
+    for col in ("NOMBRE", "SUPERVISOR"):
+        p[col] = p[col].astype("string").str.replace(r"\s+", " ", regex=True).str.strip().replace("", pd.NA)
     return p.drop_duplicates("CODIGO", keep="last").set_index("CODIGO")
 
 
@@ -59,6 +65,8 @@ def asignar_campana(df: pd.DataFrame, personal: pd.DataFrame, campanas: dict[str
     for nombre, patron in campanas.items():
         df.loc[origen.str.contains(patron, case=False, na=False), "campana"] = nombre
     df["agente"] = df["asesor"].map(personal["NOMBRE"]).fillna(df["asesor"]) if len(personal) else df["asesor"]
+    sup = df["asesor"].map(personal["SUPERVISOR"]) if len(personal) else pd.Series(pd.NA, index=df.index)
+    df["supervisor"] = sup.astype(object).where(sup.notna(), SIN_SUPERVISOR)
     return df
 
 
@@ -117,6 +125,8 @@ class Corte:
     ranking: dict[str, pd.DataFrame]    # por campaña: agente, cumplidas, desperdiciadas, total, pct
     motivos: pd.DataFrame               # desperdiciadas por clase
     submotivos: pd.DataFrame            # desperdiciadas por subclase
+    supervisores: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # ↑ por supervisor: supervisor, campana, asesores, cumplidas, desperdiciadas, total, pct
     sin_campana: int = 0
     extra: dict = field(default_factory=dict)
 
@@ -156,6 +166,8 @@ def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
         r = _tabla(mes[mes["campana"] == c], "agente").reset_index()
         ranking[c] = r
 
+    supervisores = ranking_supervisores(mes)
+
     desp = mes[mes["oportunidad"] == DESPERDICIADA]
     motivos = desp["clase"].value_counts().rename("cantidad").to_frame()
     motivos["pct"] = motivos["cantidad"] / max(len(desp), 1)
@@ -167,9 +179,27 @@ def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
         mes=_por_campana(mes, campanas), hoy=_por_campana(hoy, campanas),
         ayer=_por_campana(ayer, campanas), mes_anterior=_por_campana(prev, campanas),
         diario=_tabla(mes, ["dia_registro", "campana"]).reset_index(),
-        ranking=ranking, motivos=motivos, submotivos=submotivos,
+        ranking=ranking, motivos=motivos, submotivos=submotivos, supervisores=supervisores,
         sin_campana=int((df["campana"] == "Otra").sum()),
     )
+
+
+def ranking_supervisores(mes: pd.DataFrame) -> pd.DataFrame:
+    """% de aprovechamiento del mes por supervisor, de mayor a menor (empate: más
+    cumplidas). 'campana' es la de la mayoría de sus registros. Los asesores sin
+    supervisor en la planilla van al final como SIN_SUPERVISOR."""
+    cols = ["supervisor", "campana", "asesores", "cumplidas", "desperdiciadas", "total", "pct"]
+    if mes.empty or "supervisor" not in mes:
+        return pd.DataFrame(columns=cols)
+    t = _tabla(mes, "supervisor")
+    g = mes.groupby("supervisor")
+    t["campana"] = g["campana"].agg(lambda s: s.value_counts().index[0])
+    t["asesores"] = g["asesor"].nunique()
+    t = t.reset_index()
+    t["_sin"] = t["supervisor"].eq(SIN_SUPERVISOR)
+    t["_pct"] = t["pct"].astype(float).fillna(-1)
+    t = t.sort_values(["_sin", "_pct", "cumplidas"], ascending=[True, False, False])
+    return t[cols].reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------- texto
@@ -220,6 +250,16 @@ def armar_texto(c: Corte, top: int = 5, top_motivos: int = 3) -> str:
         L += [f"⚠️ *Top {top} desperdicio — {nombre}*"]
         L += [f"{i}. {nombre_legible(f.agente)} — {f.desperdiciadas} ({pct(f.pct)})"
               for i, f in enumerate(peores.itertuples(), 1)]
+
+    s = c.supervisores
+    if not s.empty and not s["supervisor"].eq(SIN_SUPERVISOR).all():
+        L += ["", "👥 *Ranking por supervisor (% aprovechamiento del mes)*"]
+        for i, f in enumerate(s.itertuples(), 1):
+            base = f.cumplidas + f.desperdiciadas
+            sin = f.supervisor == SIN_SUPERVISOR                       # va último y sin número
+            marca, quien = ("•", SIN_SUPERVISOR) if sin else (f"{i}.", nombre_legible(f.supervisor))
+            L.append(f"{marca} {quien} ({f.campana}) — *{pct(f.pct)}*"
+                     f" ({f.cumplidas:,}/{base:,} · {f.asesores} as.)")
 
     if not c.motivos.empty:
         L += ["", "🔎 *Principales motivos de desperdicio*"]

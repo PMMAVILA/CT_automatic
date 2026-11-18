@@ -11,7 +11,7 @@ Un ejecutable portable para Windows (`CorteOportunidades.exe`) que, en la PC del
    leyéndolo de **Thunderbird** (buzón local mbox/maildir) o por **IMAP**.
 2. Extrae el adjunto `OPORTUNIDADES_FC_PREMIUM_MDY_AAAAMMDD_HH.xlsx`.
 3. Reproduce los indicadores del dashboard de Excel del área (`Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY_<MES>.xlsx`).
-4. Arma el corte (texto con formato de WhatsApp y 2 imágenes PNG) y lo envía por la
+4. Arma el corte (texto con formato de WhatsApp y 3 imágenes PNG: resumen, ranking y supervisores) y lo envía por la
    **WhatsApp Business Cloud API** oficial de Meta.
 5. Recuerda qué correos ya envió para no repetir, y acumula un historial para comparar contra el mes anterior.
 
@@ -57,7 +57,8 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
 
 ### Planilla de personal (hoja `CRUCE` del dashboard)
 - Columnas usadas: `CODIGO` (= `asesor`), `NOMBRE`, `POSICION`
-  (`Asesor Full Claro Black MDY`, `Asesor Clientes Premium MDY`, supervisores, etc.).
+  (`Asesor Full Claro Black MDY`, `Asesor Clientes Premium MDY`, supervisores, etc.) y
+  `SUPERVISOR` (nombre del supervisor del asesor; opcional, igual que la columna SUPERVISOR de DATA).
 - Se configura en `excel.personal_archivo` (por defecto `personal/…xlsx`).
 
 ## 4. Reglas de negocio (validadas contra el dashboard)
@@ -75,8 +76,13 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
   el mes en curso, por eso existe el historial. Sin datos previos no se muestra.
 - **Top cumplidas** por campaña: ordenar por `cumplidas` desc y luego `%` desc.
   **Top desperdicio**: `desperdiciadas` desc y luego `%` asc. Igual que las hojas RANKING del dashboard.
+- **Ranking por supervisor**: cumplidas, desperdiciadas y % del mes agrupando por el `SUPERVISOR`
+  de CRUCE (igual que agrupar DATA por SUPERVISOR). Orden: `%` desc y luego `cumplidas` desc.
+  La campaña mostrada es la de la mayoría de sus registros. Los asesores sin supervisor van al
+  final como "Sin supervisor", sin número. Texto + imagen `corte_supervisores.png`
+  (barras con el color de la campaña y línea de referencia en el % total).
 - **Motivos de desperdicio**: conteo de `clase` sobre las desperdiciadas del mes (también `subclase`).
-- **Nombres** se muestran con `nombre_legible()` (`APELLIDO,NOMBRE` → `Apellido, Nombre`, en Title Case).
+- **Nombres** (asesores y supervisores) se muestran con `nombre_legible()` (`APELLIDO,NOMBRE` → `Apellido, Nombre`, en Title Case).
 - **No repetir envíos**: el `Message-ID` del correo enviado se guarda en `procesados.json`. Si el
   correo más reciente ya fue enviado, no se hace nada (aunque existan correos más viejos sin enviar).
 

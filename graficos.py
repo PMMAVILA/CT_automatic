@@ -9,7 +9,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 
-from oportunidades import MESES, Corte, nombre_legible, pct
+from oportunidades import MESES, SIN_SUPERVISOR, Corte, nombre_legible, pct
 
 SUPERFICIE = "#fcfcfb"
 TEXTO = "#0b0b0b"
@@ -36,8 +36,9 @@ def _ejes_limpios(ax):
 
 
 def _encabezado(fig, c: Corte, subtitulo: str):
-    fig.text(0.05, 0.975, "Oportunidades MDY", fontsize=17, fontweight="bold", va="top")
-    fig.text(0.05, 0.945, f"Corte {c.corte:%d/%m/%Y %H:%M} · {subtitulo}",
+    alto = fig.get_figheight()          # posiciones en pulgadas: sirve para cualquier alto
+    fig.text(0.05, 1 - 0.24 / alto, "Oportunidades MDY", fontsize=17, fontweight="bold", va="top")
+    fig.text(0.05, 1 - 0.53 / alto, f"Corte {c.corte:%d/%m/%Y %H:%M} · {subtitulo}",
              fontsize=10, color=TEXTO_2, va="top")
 
 
@@ -168,6 +169,58 @@ def imagen_ranking(c: Corte, ruta: Path, top: int = 5, top_motivos: int = 7) -> 
     ax.margins(x=0.25)
     fig.text(0.05, 0.33, "Motivos de oportunidades desperdiciadas (clase)",
              fontsize=11, fontweight="bold")
+
+    fig.savefig(ruta)
+    plt.close(fig)
+    return ruta
+
+
+def imagen_supervisores(c: Corte, ruta: Path) -> Path | None:
+    """% de aprovechamiento del mes por supervisor (barras horizontales, color de
+    su campaña) con una línea de referencia en el % total. None si no hay datos."""
+    s = c.supervisores
+    if s.empty or s["supervisor"].eq(SIN_SUPERVISOR).all():
+        return None
+    s = s.iloc[::-1].reset_index(drop=True)               # el mejor queda arriba
+    colores = {n: col for n, col in zip(c.campanas, SERIES)}
+    alto = max(4.8, 2.2 + 0.42 * len(s))
+    fig = plt.figure(figsize=(7.2, alto), dpi=150)
+    _encabezado(fig, c, f"aprovechamiento por supervisor · {MESES[c.corte.month - 1]}")
+
+    arriba, abajo = 1 - 1.30 / alto, 0.35 / alto
+    ax = fig.add_axes([0.40, abajo, 0.44, arriba - abajo])
+    valores = s["pct"].astype(float).fillna(0)
+    total = c.mes["Total"].pct
+    tope = max(valores.max(), total or 0)
+    ax.barh(range(len(s)), valores, height=0.62,
+            color=[colores.get(x, TEXTO_3) if n != SIN_SUPERVISOR else TEXTO_3
+                   for n, x in zip(s["supervisor"], s["campana"])])
+    etiquetas = [n if n == SIN_SUPERVISOR else _corta(nombre_legible(n), 30) for n in s["supervisor"]]
+    ax.set_yticks(range(len(s)), etiquetas, fontsize=8)
+    for k, f in enumerate(s.itertuples()):
+        base = f.cumplidas + f.desperdiciadas
+        ax.text(valores[k] + tope * 0.015, k, pct(f.pct), va="center", fontsize=8.5, fontweight="bold",
+                zorder=3, bbox=dict(facecolor=SUPERFICIE, edgecolor="none", pad=1.5))
+        ax.text(1.0, k, f"{f.cumplidas:,}/{base:,} · {f.asesores} as.", transform=ax.get_yaxis_transform(),
+                va="center", ha="left", fontsize=7.5, color=TEXTO_2)
+    ax.set_xlim(0, tope * 1.22 if tope else 1)
+    if total is not None:
+        ax.axvline(total, color=TEXTO_2, linewidth=1, linestyle=(0, (3, 3)), zorder=2)
+        ax.text(total, len(s) - 0.35, f"Total {pct(total)}", ha="center", va="bottom", zorder=3,
+                fontsize=7.5, color=TEXTO_2, bbox=dict(facecolor=SUPERFICIE, edgecolor="none", pad=1.5))
+    ax.set_ylim(-0.6, len(s) - 0.1)
+    ax.spines[["top", "right", "bottom"]].set_visible(False)
+    ax.xaxis.set_visible(False)
+    ax.tick_params(length=0)
+
+    # Leyenda de campañas (solo las que aparecen)
+    x = 0.05
+    for n in c.campanas:
+        if (s["campana"] == n).any():
+            fig.add_artist(plt.Rectangle((x, 1 - 1.02 / alto), 0.018, 0.10 / alto,
+                                         color=colores[n], transform=fig.transFigure))
+            fig.text(x + 0.026, 1 - 0.97 / alto, n, fontsize=8, color=TEXTO_2, va="center")
+            x += 0.05 + 0.0115 * len(n)
 
     fig.savefig(ruta)
     plt.close(fig)

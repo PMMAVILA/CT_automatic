@@ -33,7 +33,10 @@ def generar(dir_: Path, anio: int, mes: int, ultimo_dia: int, hora: int) -> Path
     rnd = random.Random(mes)
     personal = pd.DataFrame({
         "CODIGO": [f"E{9000 + i}" for i in range(len(NOMBRES))], "NOMBRE": NOMBRES,
-        "POSICION": ["Asesor Full Claro Black MDY"] * 5 + ["Asesor Clientes Premium MDY"] * 3})
+        "POSICION": ["Asesor Full Claro Black MDY"] * 5 + ["Asesor Clientes Premium MDY"] * 3,
+        # el último asesor queda sin supervisor a propósito
+        "SUPERVISOR": ["SUPERVISOR,UNO DEMO"] * 3 + ["SUPERVISOR,DOS DEMO  "] * 2
+                      + ["SUPERVISORA TRES DEMO"] * 2 + [None]})
     filas = []
     for dia in range(1, ultimo_dia + 1):
         for _ in range(rnd.randint(20, 40)):
@@ -67,6 +70,21 @@ def correo_con(archivo: Path, msg_id: str) -> bytes:
     a.add_header("Content-Disposition", "attachment", filename=archivo.name)
     m.attach(a)
     return m.as_bytes()
+
+
+def verificar_supervisores() -> None:
+    """Orden y totales del ranking por supervisor, con un caso armado a mano."""
+    df = pd.DataFrame({
+        "asesor": ["A", "A", "B", "B", "C", "C", "C", "D"],
+        "oportunidad": [op.CUMPLIDA, op.DESPERDICIADA, op.CUMPLIDA, op.CUMPLIDA,
+                        op.CUMPLIDA, op.DESPERDICIADA, op.DESPERDICIADA, op.CUMPLIDA],
+        "campana": ["X"] * 4 + ["Y"] * 3 + ["X"],
+        "supervisor": ["S1", "S1", "S2", "S2", "S3", "S3", "S3", op.SIN_SUPERVISOR]})
+    s = op.ranking_supervisores(df)
+    assert list(s["supervisor"]) == ["S2", "S1", "S3", op.SIN_SUPERVISOR], list(s["supervisor"])
+    assert list(s["pct"].round(3)) == [1.0, 0.5, 0.333, 1.0]
+    assert s.set_index("supervisor").loc["S3", "campana"] == "Y"
+    assert s["cumplidas"].sum() == (df["oportunidad"] == op.CUMPLIDA).sum()
 
 
 def main() -> None:
@@ -129,7 +147,13 @@ def main() -> None:
     texto = (tmp / "salida" / "corte.txt").read_text(encoding="utf-8")
     assert "vs mes ant." in texto, "no comparó contra el mes anterior"
     assert "Ana Lucia" in texto.title() or "ANA LUCIA" in texto, "no cruzó nombres de la planilla"
-    assert llamadas.count("messages:image") == 6 and llamadas.count("messages:text") == 3
+    assert llamadas.count("messages:image") == 9 and llamadas.count("messages:text") == 3
+    assert "Ranking por supervisor" in texto and "Supervisor, Dos Demo (Full Claro Black)" in texto, \
+        "no armó el ranking por supervisor"
+    lineas_sup = texto.split("Ranking por supervisor")[1].split("\n\n")[0].splitlines()[1:]
+    assert lineas_sup[-1].startswith("• Sin supervisor"), "Sin supervisor debe ir al final y sin número"
+    assert (tmp / "salida" / "corte_supervisores.png").exists()
+    verificar_supervisores()
     hist = pd.read_csv(tmp / "historial.csv")
     assert "customer_id" not in hist.columns, "el historial no debe guardar datos del cliente"
     print(f"\nOK — prueba simulada superada. Archivos generados en {tmp}")
