@@ -13,6 +13,7 @@ recompilar. Cada fallo deja una captura en whatsapp_error.png.
 from __future__ import annotations
 
 import base64
+import os
 import re
 import time
 from datetime import datetime
@@ -56,6 +57,50 @@ class ErrorWhatsAppWeb(RuntimeError):
     pass
 
 
+# Marca en el título de la ventana de Edge del programa, para encontrarla en Windows sin tocar
+# las otras ventanas de Edge del usuario.
+MARCA = "[CorteOportunidades]"
+_JS_MARCA = """(() => {
+  const M = %s;
+  const poner = () => { if (!document.title.startsWith(M)) document.title = M + " " + document.title; };
+  const vigilar = () => { poner(); new MutationObserver(poner).observe(document.head || document.documentElement,
+                                                  { subtree: true, childList: true, characterData: true }); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", vigilar); else vigilar();
+})();""" % repr(MARCA)
+
+
+def ventana_al_frente(fragmento: str = MARCA) -> int:
+    """Windows: restaura, maximiza y pone al frente las ventanas cuyo título contiene 'fragmento'.
+    Devuelve cuántas encontró (0 en otros sistemas)."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    encontradas = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def revisar(hwnd, _):
+        largo = user32.GetWindowTextLengthW(hwnd)
+        if largo and user32.IsWindowVisible(hwnd):
+            texto = ctypes.create_unicode_buffer(largo + 1)
+            user32.GetWindowTextW(hwnd, texto, largo + 1)
+            if fragmento in texto.value:
+                encontradas.append(hwnd)
+        return True
+
+    user32.EnumWindows(revisar, 0)
+    for hwnd in encontradas:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)                # SW_RESTORE
+        user32.ShowWindow(hwnd, 3)                    # SW_MAXIMIZE
+        user32.keybd_event(0x12, 0, 0, 0)             # Alt: Windows deja cambiar la ventana activa
+        user32.keybd_event(0x12, 0, 2, 0)
+        user32.SetForegroundWindow(hwnd)
+        user32.BringWindowToTop(hwnd)
+    return len(encontradas)
+
+
 def es_numero(destino: str) -> bool:
     """'51 987-654-321' o '+51987654321' es un número; 'Supervisores MDY' es un chat/grupo."""
     return bool(re.fullmatch(r"[\d\s+()\-]{6,}", str(destino).strip()))
@@ -86,7 +131,9 @@ class WhatsAppWeb:
         opciones = dict(user_data_dir=str(self.perfil), headless=not visible, locale="es-ES",
                         viewport={"width": 1280, "height": 860}, args=["--disable-notifications", "--no-first-run", "--no-default-browser-check",
                               "--start-maximized", "--disable-background-timer-throttling",
-                              "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"])
+                              "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+                              # que Edge no "duerma" la página cuando otra ventana la tapa
+                              "--disable-features=CalculateNativeWinOcclusion"])
         if not visible:
             opciones["user_agent"] = AGENTE
         self.perfil.mkdir(parents=True, exist_ok=True)
@@ -95,7 +142,10 @@ class WhatsAppWeb:
         ultimo = None
         for extra in intentos:
             try:
-                return p.chromium.launch_persistent_context(**opciones, **extra)
+                contexto = p.chromium.launch_persistent_context(**opciones, **extra)
+                contexto.add_init_script(_JS_MARCA)
+                self._visible_actual = visible
+                return contexto
             except Exception as e:      # canal no instalado, perfil en uso, etc.
                 ultimo = e
                 if "user data directory is already in use" in str(e).lower() or "ProcessSingleton" in str(e):
@@ -134,6 +184,15 @@ class WhatsAppWeb:
             pagina.bring_to_front()
         except Exception:
             pass
+        if os.name == "nt" and getattr(self, "_visible_actual", True):
+            self._js(pagina, "m => { if (!document.title.startsWith(m)) document.title = m + ' ' + document.title; }",
+                     MARCA)
+            time.sleep(0.3)                             # que Windows vea el título nuevo
+            n = ventana_al_frente(MARCA)
+            if not getattr(self, "_avisado_ventana", False):
+                print("  Ventana de Edge traída al frente." if n else
+                      "  Aviso: no encontré la ventana de Edge para traerla al frente.", flush=True)
+                self._avisado_ventana = True
 
     # Helpers que trabajan con JavaScript simple dentro de la página, SIN los chequeos de
     # visibilidad de Playwright (locator.click/wait_for usan element.checkVisibility, que no existe

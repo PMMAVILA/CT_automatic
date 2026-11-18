@@ -227,7 +227,12 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 - **Ventana minimizada / en segundo plano**: Edge puede abrir minimizado (hereda el estado de la consola)
   y entonces la página "duerme" (no dibuja la vista previa, ignora el Enter). `_activar()` restaura y
   maximiza la ventana por CDP (`Browser.setWindowBounds`), la trae al frente y emula el foco
-  (`Emulation.setFocusEmulationEnabled`); se llama al abrir y tras cada navegación.
+  (`Emulation.setFocusEmulationEnabled`); se llama al abrir y tras cada navegación. Como eso no
+  alcanzó en una PC real, en Windows además `ventana_al_frente()` (Win32 por ctypes: ShowWindow
+  restaurar/maximizar + SetForegroundWindow con el truco de la tecla Alt) busca la ventana por la
+  marca `[CorteOportunidades]` que un init script pone en el título (no toca otras ventanas de
+  Edge), y se lanza con `--disable-features=CalculateNativeWinOcclusion` para que la página no
+  "duerma" si otra ventana la tapa.
 - **Verificar cada envío**: tras el Enter, la caja del chat debe quedar vacía y la vista previa de
   imágenes debe cerrarse; si no, se pulsa el botón Enviar (`SELECTORES["enviar"]`; el de la vista
   previa es el que está fuera de `#main footer`). La copia falsa obliga a usar esos botones.

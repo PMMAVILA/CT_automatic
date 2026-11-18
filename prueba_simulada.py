@@ -478,6 +478,19 @@ def verificar_whatsapp_web(tmp: Path) -> None:
         except whatsapp_web.ErrorWhatsAppWeb as e:
             assert "Enviado a 1 de 3" in str(e) and "no es válido" in str(e) and "Grupo que no existe" in str(e), e
         assert [r["chat"] for r in registro] == ["Supervisores MDY"] * 2, registro
+        # La ventana de Edge del programa lleva la marca en el título y, en Windows, se encuentra
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            ctx = wa._abrir(p, True)
+            try:
+                pg = ctx.pages[0] if ctx.pages else ctx.new_page()
+                pg.goto(cfg["whatsapp_web"]["url"])
+                pg.wait_for_timeout(800)
+                assert pg.title().startswith(whatsapp_web.MARCA), pg.title()
+                if os.name == "nt":
+                    assert whatsapp_web.ventana_al_frente() >= 1, "no encontró la ventana de Edge en Windows"
+            finally:
+                ctx.close()
         assert whatsapp_web.limpiar_destino(" +51 (987) 654-321 ") == "51987654321"
         assert whatsapp_web.limpiar_destino("Supervisores MDY") == "Supervisores MDY"
     finally:
