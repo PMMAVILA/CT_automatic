@@ -15,7 +15,9 @@ Cada push compila el `.exe` en GitHub Actions: **Actions → Build portable Wind
 ## Configuración
 
 1. Copia `config.ejemplo.yaml` como `config.yaml` (el `.exe` lo crea solo la primera vez).
-2. **Thunderbird** (`correo.origen: thunderbird`): en `thunderbird_carpeta` pon la ruta del *archivo* de la
+2. **Thunderbird** (`correo.origen: thunderbird`): con `thunderbird_carpeta: auto` el programa busca las
+   bandejas en los perfiles de `%APPDATA%\Thunderbird` (profiles.ini, ImapMail, Mail y los "Directorio local"
+   de prefs.js); si hay varias, pregunta cuál y la guarda en `config.yaml`. A mano: la ruta del *archivo* de la
    carpeta, sin extensión. Se ve en Thunderbird → Configuración de cuentas → Configuración del servidor →
    "Directorio local"; agrega `/INBOX` al final y usa `/` en lugar de `\`.
 3. **IMAP** (`correo.origen: imap`): completa `servidor_imap`, `puerto`, `usuario` y `carpeta`.

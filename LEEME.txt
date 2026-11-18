@@ -22,9 +22,12 @@ Se crean solos al usarlo:
 
 Primeros pasos
 --------------
-1. config.yaml -> en "thunderbird_carpeta" pon la ruta de tu bandeja de Thunderbird:
-   Thunderbird > Configuración de cuentas > Configuración del servidor >
-   "Directorio local", y agrega /INBOX al final. Usa / en lugar de \.
+1. Bandeja de Thunderbird: con "thunderbird_carpeta: auto" (viene así) el programa
+   la busca solo. Si encuentra varias, al ejecutarlo con doble clic te muestra la
+   lista, eliges el número y queda guardada en config.yaml.
+   Si quieres ponerla a mano: Thunderbird > Configuración de cuentas >
+   Configuración del servidor > "Directorio local", agrega /INBOX al final
+   (o /INBOX.sbd/NombreSubcarpeta) y usa / en lugar de \.
 2. Copia el dashboard a la carpeta personal\ (o cambia "personal_archivo").
 3. Prueba sin enviar nada: abre una ventana de comandos en esta carpeta
    (en la barra de direcciones del Explorador escribe cmd y Enter) y ejecuta:

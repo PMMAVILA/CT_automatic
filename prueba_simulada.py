@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import email.encoders
 import random
+import shutil
 import sys
 import tempfile
 from email.mime.base import MIMEBase
@@ -98,6 +99,51 @@ def verificar_supervisores() -> None:
     assert list(mejores["agente"]) == ["B", "D"] and list(peores["agente"]) == ["C", "A"]
 
 
+def verificar_deteccion_thunderbird(tmp: Path, correo: bytes) -> None:
+    """Busca las bandejas en un perfil de Thunderbird falso y elige/guarda la correcta."""
+    raiz = tmp / "appdata" / "Thunderbird"
+    perfil = raiz / "Profiles" / "abcd1234.default-release"
+    externa = tmp / "otra_ubicacion" / "cuenta2"        # 'Directorio local' cambiado (prefs.js)
+    for carpeta in [perfil / "ImapMail" / "mail.tuempresa.com" / "INBOX",
+                    perfil / "ImapMail" / "mail.tuempresa.com" / "INBOX.sbd" / "Oportunidades",
+                    perfil / "Mail" / "Local Folders" / "Trash", externa / "INBOX"]:
+        carpeta.parent.mkdir(parents=True, exist_ok=True)
+        carpeta.write_bytes(b"From - Thu Nov 19 10:00:00 2026\n" + correo)
+        carpeta.with_name(carpeta.name + ".msf").write_text("indice")
+    (raiz / "profiles.ini").write_text("[Profile0]\nName=default\nIsRelative=1\n"
+                                       "Path=Profiles/abcd1234.default-release\n")
+    ruta_js = str(externa).replace("\\", "\\\\")
+    (perfil / "prefs.js").write_text(f'user_pref("mail.server.server2.directory", "{ruta_js}");\n')
+
+    encontradas = reporte.buscar_carpetas_thunderbird(raiz)
+    nombres = [p.relative_to(tmp).as_posix() for p in encontradas]
+    assert nombres[0].endswith("INBOX.sbd/Oportunidades"), nombres      # primero la de Oportunidades
+    assert len(encontradas) == 3 and not any(n.endswith("Trash") for n in nombres), nombres
+    assert any(n.startswith("otra_ubicacion/") for n in nombres), "no leyó prefs.js"
+
+    config = tmp / "config_tb.yaml"
+    config.write_text('correo:\n  # comentario que debe quedar\n  thunderbird_carpeta: "C:/Users/TU_USUARIO/'
+                      'AppData/Roaming/Thunderbird/Profiles/xxxx.default-release/ImapMail/x/INBOX"\n')
+    c = {"thunderbird_carpeta": "C:/Users/TU_USUARIO/AppData/Roaming/Thunderbird/Profiles/xxxx.default-release/x"}
+    with mock.patch.dict("os.environ", {"APPDATA": str(tmp / "appdata")}):
+        try:                                           # varias y sin consola → explica y sale
+            reporte.resolver_carpeta_thunderbird(c, config, interactivo_=False)
+            raise AssertionError("debió pedir que elija la bandeja")
+        except SystemExit:
+            pass
+        with mock.patch("builtins.input", lambda *_: "1"):
+            elegida = reporte.resolver_carpeta_thunderbird(c, config, interactivo_=True)
+        assert elegida == encontradas[0]
+        texto = config.read_text()
+        assert elegida.as_posix() in texto and "comentario que debe quedar" in texto, texto
+        # Ya guardada: se usa sin preguntar
+        assert reporte.resolver_carpeta_thunderbird(yaml.safe_load(texto)["correo"], config, False) == elegida
+        # Con una sola bandeja y 'auto', la usa directo
+        shutil.rmtree(perfil / "ImapMail")              # queda solo la de prefs.js (y Trash, que no cuenta)
+        sola = reporte.resolver_carpeta_thunderbird({"thunderbird_carpeta": "auto"}, config, False)
+        assert sola == externa / "INBOX", sola
+
+
 def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="corte_"))
     cfg = yaml.safe_load((reporte.RECURSOS / "config.ejemplo.yaml").read_text(encoding="utf-8"))
@@ -176,6 +222,7 @@ def main() -> None:
     assert (eq.groupby("supervisor")["puesto"].min() == 1).all()
     assert "customer_id" not in eq.columns
     verificar_supervisores()
+    verificar_deteccion_thunderbird(tmp, buzon[1])
 
     # Envío de prueba → confirmación (whatsapp.confirmar: true)
     PRUEBA, DEST = "51900000001", ["51900000002", "51900000003"]

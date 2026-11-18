@@ -9,6 +9,12 @@ Un ejecutable portable para Windows (`CorteOportunidades.exe`) que, en la PC del
 1. Busca el correo más reciente con asunto
    `OPORTUNIDADES DE MIGRACION - FULL CLARO / PREMIUM - MDY - AAAAMMDD Corte HH`,
    leyéndolo de **Thunderbird** (buzón local mbox/maildir) o por **IMAP**.
+   Con `thunderbird_carpeta: auto` (o la ruta de ejemplo, o una que no existe) busca la bandeja
+   con `buscar_carpetas_thunderbird()`: perfiles de profiles.ini y `Profiles/`, cuentas de
+   `ImapMail/`, `Mail/` y de `mail.server.serverN.directory` en prefs.js; solo archivos con su `.msf`
+   llamados INBOX o que contengan "oportunidad" (estas primero). Una sola → la usa; varias → en
+   consola pregunta y guarda la elegida en config.yaml (sin perder comentarios); en tarea programada
+   lista las opciones y sale.
 2. Extrae el adjunto `OPORTUNIDADES_FC_PREMIUM_MDY_AAAAMMDD_HH.xlsx`.
 3. Reproduce los indicadores del dashboard de Excel del área (`Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY_<MES>.xlsx`).
 4. Arma el corte (texto con formato de WhatsApp y 4 imágenes PNG: resumen, ranking, supervisores y asesores por supervisor) y lo envía por la

@@ -20,11 +20,13 @@ y solo llega a los destinatarios después de confirmarlo.
 from __future__ import annotations
 
 import argparse
+import configparser
 import email
 import imaplib
 import json
 import mailbox
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,7 +42,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -126,6 +128,120 @@ def _mensajes_imap(c: dict):
             imap.logout()
         except Exception:
             pass
+
+
+# Valores de thunderbird_carpeta que significan "búscala tú" (incluye la ruta de ejemplo)
+_TB_AUTO = ("", "auto", "automatico", "automático")
+_TB_EJEMPLO = ("TU_USUARIO", "xxxx.default")
+
+
+def _es_auto(valor: str | None) -> bool:
+    v = str(valor or "").strip()
+    return v.lower() in _TB_AUTO or any(x in v for x in _TB_EJEMPLO)
+
+
+def _perfiles_thunderbird(raiz: Path) -> list[Path]:
+    """Carpetas de perfil: las de profiles.ini y las que haya en Profiles/."""
+    perfiles: list[Path] = []
+    ini = raiz / "profiles.ini"
+    if ini.exists():
+        cp = configparser.ConfigParser(strict=False, interpolation=None)
+        try:
+            cp.read(ini, encoding="utf-8")
+        except configparser.Error:
+            pass
+        for sec in cp.sections():
+            if cp.has_option(sec, "Path"):
+                p = Path(cp.get(sec, "Path").replace("\\", "/"))
+                perfiles.append(raiz / p if cp.get(sec, "IsRelative", fallback="1") == "1" else p)
+    if (raiz / "Profiles").is_dir():
+        perfiles += [p for p in (raiz / "Profiles").iterdir() if p.is_dir()]
+    vistos, unicos = set(), []
+    for p in perfiles:
+        if p.is_dir() and (k := str(p.resolve()).lower()) not in vistos:
+            vistos.add(k)
+            unicos.append(p)
+    return unicos
+
+
+def _carpetas_de_cuentas(perfil: Path) -> list[Path]:
+    """Carpetas locales de cada cuenta: ImapMail/*, Mail/* y las de prefs.js
+    (cuando en la cuenta se cambió el 'Directorio local')."""
+    dirs = [d for sub in ("ImapMail", "Mail") if (perfil / sub).is_dir()
+            for d in (perfil / sub).iterdir() if d.is_dir()]
+    prefs = perfil / "prefs.js"
+    if prefs.exists():
+        texto = prefs.read_text(encoding="utf-8", errors="ignore")
+        for m in re.finditer(r'user_pref\("mail\.server\.server\d+\.directory",\s*"([^"]+)"\)', texto):
+            d = Path(m[1].replace("\\\\", "/"))
+            if d.is_dir():
+                dirs.append(d)
+    return dirs
+
+
+def buscar_carpetas_thunderbird(raiz: Path | None = None) -> list[Path]:
+    """Bandejas de Thunderbird en esta PC (archivos mbox con su índice .msf).
+    Primero las carpetas cuyo nombre contiene "oportunidad", luego las INBOX."""
+    if raiz is None:
+        appdata = os.environ.get("APPDATA")
+        raiz = Path(appdata) / "Thunderbird" if appdata else Path.home() / ".thunderbird"
+    encontradas = []
+    for perfil in _perfiles_thunderbird(raiz):
+        for cuenta in _carpetas_de_cuentas(perfil):
+            for msf in cuenta.rglob("*.msf"):
+                mbox = msf.with_suffix("")
+                nombre = mbox.name.lower()
+                if mbox.is_file() and ("oportunidad" in nombre or nombre == "inbox"):
+                    encontradas.append(mbox)
+    vistas = {str(p.resolve()).lower(): p for p in encontradas}
+    return sorted(vistas.values(), key=lambda p: ("oportunidad" not in p.name.lower(), str(p).lower()))
+
+
+def guardar_carpeta_en_config(ruta_config: Path, carpeta: Path) -> bool:
+    """Reemplaza la línea thunderbird_carpeta de config.yaml (conserva los comentarios)."""
+    try:
+        texto = ruta_config.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    valor = carpeta.as_posix().replace('"', '\\"')
+    nuevo, n = re.subn(r'(?m)^(\s*thunderbird_carpeta:).*$', lambda m: f'{m[1]} "{valor}"', texto, count=1)
+    if n:
+        ruta_config.write_text(nuevo, encoding="utf-8")
+    return bool(n)
+
+
+def resolver_carpeta_thunderbird(c: dict, ruta_config: Path, interactivo_: bool) -> Path:
+    """Devuelve la bandeja a leer. Si thunderbird_carpeta es 'auto' (o la ruta de
+    ejemplo, o no existe) la busca en esta PC; con varias opciones pregunta cuál."""
+    valor = c.get("thunderbird_carpeta")
+    if not _es_auto(valor) and Path(str(valor)).expanduser().exists():
+        return Path(str(valor)).expanduser()
+
+    candidatas = buscar_carpetas_thunderbird()
+    if not _es_auto(valor):
+        print(f"No existe la carpeta de Thunderbird configurada: {valor}")
+    if not candidatas:
+        sys.exit("No encontré bandejas de Thunderbird en esta PC. Abre Thunderbird al menos una vez, "
+                 "o pon la ruta a mano en 'thunderbird_carpeta' de config.yaml (ver LEEME.txt).")
+    if len(candidatas) == 1 and _es_auto(valor):
+        print(f"Bandeja de Thunderbird detectada: {candidatas[0]}")
+        return candidatas[0]
+
+    print("Bandejas de Thunderbird encontradas en esta PC:")
+    for i, p in enumerate(candidatas, 1):
+        print(f"  {i}. {p}  ({p.stat().st_size / 2**20:,.0f} MB)")
+    if not interactivo_:
+        sys.exit("Hay varias: copia la ruta de la correcta en 'thunderbird_carpeta' de config.yaml "
+                 "(usa / en lugar de \\) o ejecuta el programa con doble clic para elegirla.")
+    resp = input(f"¿Cuál es la bandeja donde llegan los correos de Oportunidades? (1-{len(candidatas)}): ").strip()
+    if not resp.isdigit() or not 1 <= int(resp) <= len(candidatas):
+        sys.exit("Opción no válida. Vuelve a ejecutar el programa.")
+    elegida = candidatas[int(resp) - 1]
+    if guardar_carpeta_en_config(ruta_config, elegida):
+        print(f"Guardado en {ruta_config}: thunderbird_carpeta = {elegida.as_posix()}")
+    else:
+        print(f"No pude guardarla en {ruta_config}; ponla a mano en 'thunderbird_carpeta'.")
+    return elegida
 
 
 def _mensajes_thunderbird(c: dict):
@@ -380,6 +496,9 @@ def main() -> None:
         if args.reenviar:
             ESTADO.unlink(missing_ok=True)
             shutil.rmtree(PENDIENTE, ignore_errors=True)
+        if not args.eml and cfg["correo"].get("origen", "imap") == "thunderbird":
+            cfg["correo"]["thunderbird_carpeta"] = str(
+                resolver_carpeta_thunderbird(cfg["correo"], args.config, interactivo(args)))
         encontrado = descargar_adjunto(cfg, salida, args.eml)
         if not encontrado:
             print("No hay correos nuevos con Excel adjunto. Nada que hacer.")

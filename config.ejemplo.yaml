@@ -12,9 +12,10 @@ correo:
   #   imap        -> directo del servidor de correo
   origen: thunderbird
 
-  # Si origen = thunderbird: ruta del ARCHIVO de la carpeta (sin extensión). Ver README.
+  # Si origen = thunderbird: ruta del ARCHIVO de la carpeta (sin extensión), o "auto" para que
+  # el programa la busque en esta PC (si hay varias, te pregunta cuál y la guarda aquí).
   # Windows: C:/Users/TU_USUARIO/AppData/Roaming/Thunderbird/Profiles/xxxx.default-release/ImapMail/mail.tuempresa.com/INBOX
-  thunderbird_carpeta: "C:/Users/TU_USUARIO/AppData/Roaming/Thunderbird/Profiles/xxxx.default-release/ImapMail/mail.tuempresa.com/INBOX"
+  thunderbird_carpeta: auto
 
   # Si origen = imap:
   servidor_imap: mail.tuempresa.com
