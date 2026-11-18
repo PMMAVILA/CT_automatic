@@ -57,6 +57,10 @@ class ErrorWhatsAppWeb(RuntimeError):
     pass
 
 
+# Carteles de "cargando" que WhatsApp muestra al abrir un chat por número (no son errores)
+CARGANDO = r"iniciando chat|starting chat|cargando|loading|conectando|connecting|abriendo|opening"
+
+
 # Marca en el título de la ventana de Edge del programa, para encontrarla en Windows sin tocar
 # las otras ventanas de Edge del usuario.
 MARCA = "[CorteOportunidades]"
@@ -378,13 +382,21 @@ class WhatsAppWeb:
             pagina.goto(f"{self.url}/send?phone={limpiar_destino(destino)}", wait_until="domcontentloaded",
                         timeout=60_000)
             self._activar(pagina)
-            if not self._esperar(pagina, f"{caja}, {self.sel['aviso']}", 90):
-                raise ErrorWhatsAppWeb("No se abrió el chat (WhatsApp Web no terminó de cargar).")
-            if not self._hay(pagina, caja):
-                time.sleep(1)                       # el aviso a veces aparece antes que el chat
-                if not self._hay(pagina, caja):
-                    aviso = self._texto(pagina, self.sel["aviso"])
-                    raise ErrorWhatsAppWeb(" ".join(aviso.split())[:160] or "No se pudo abrir el chat.")
+            # Mientras abre el chat, WhatsApp muestra un cartel "Iniciando chat… Cancelar": NO es un
+            # error. Solo cuenta como error un aviso distinto que siga ahí 3 s (p. ej. número no válido).
+            fin, aviso_desde = time.time() + 90, None
+            while time.time() < fin:
+                if self._hay(pagina, caja):
+                    return
+                aviso = " ".join(self._texto(pagina, self.sel["aviso"]).split())
+                if aviso and not re.search(CARGANDO, aviso, re.IGNORECASE):
+                    aviso_desde = aviso_desde or time.time()
+                    if time.time() - aviso_desde >= 3:
+                        raise ErrorWhatsAppWeb(aviso[:160])
+                else:
+                    aviso_desde = None
+                time.sleep(0.4)
+            raise ErrorWhatsAppWeb("No se abrió el chat en 90 s (WhatsApp Web no terminó de cargar).")
         else:
             if not self._esperar(pagina, self.sel["buscar"], 30):
                 raise ErrorWhatsAppWeb("No encontré el buscador de chats de WhatsApp Web.")
@@ -474,11 +486,16 @@ class WhatsAppWeb:
         vista = self.sel["vista_previa"]
         # 1) botón Adjuntar → input de "Fotos y videos"; 2) si no, pegarlas en la caja del mensaje
         hay_vista = lambda: self._hay_vista(pagina)
-        puestas = (self._clic(pagina, self.sel["adjuntar"]) and self._esperar(pagina, self.sel["input_imagen"], 8)
-                   and self._poner_archivos(pagina, self.sel["input_imagen"], imagenes)
-                   and self._esperar_que(hay_vista, 20))
+        boton = self._clic(pagina, self.sel["adjuntar"])
+        hay_input = boton and self._esperar(pagina, self.sel["input_imagen"], 8)
+        cargadas = hay_input and self._poner_archivos(pagina, self.sel["input_imagen"], imagenes)
+        puestas = cargadas and self._esperar_que(hay_vista, 20)
         if not puestas:
-            print("  Adjuntar no abrió la vista previa; pruebo pegando las imágenes.", flush=True)
+            inputs = self._js(pagina, "() => [...document.querySelectorAll('input[type=file]')]"
+                                      ".map(x => x.accept || '*').join(' | ')", None, "") or "ninguno"
+            print(f"  Adjuntar no abrió la vista previa (botón Adjuntar: {'sí' if boton else 'no'}; "
+                  f"opción Fotos y videos: {'sí' if cargadas else 'no'}; inputs de archivo: {inputs}). "
+                  "Pruebo pegando las imágenes.", flush=True)
             pagina.keyboard.press("Escape")
             self._activar(pagina)
             self._pegar(pagina, self.sel["mensaje"], archivos=imagenes)

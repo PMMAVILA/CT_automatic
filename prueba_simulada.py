@@ -357,7 +357,10 @@ function render() {
   if (location.pathname.startsWith("/send") && phone) {
     if (phone.startsWith("000")) document.getElementById("principal").innerHTML =
       '<div role="dialog">El número de teléfono compartido a través de la dirección URL no es válido.</div>';
-    else setTimeout(() => abrir(phone), 300);
+    else {                                     // cartel "Iniciando chat… Cancelar" durante 2 s (como el real)
+      document.getElementById("principal").innerHTML = '<div role="dialog">Iniciando chat <button>Cancelar</button></div>';
+      setTimeout(() => abrir(phone), 2000);
+    }
   }
 }
 function abrir(chat) {
