@@ -2,6 +2,7 @@ config.yaml
 salida/
 personal/
 procesados.json
+pendiente/
 historial.csv
 log.txt
 __pycache__/

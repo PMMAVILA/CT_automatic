@@ -13,7 +13,9 @@ Un ejecutable portable para Windows (`CorteOportunidades.exe`) que, en la PC del
 3. Reproduce los indicadores del dashboard de Excel del área (`Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY_<MES>.xlsx`).
 4. Arma el corte (texto con formato de WhatsApp y 4 imágenes PNG: resumen, ranking, supervisores y asesores por supervisor) y lo envía por la
    **WhatsApp Business Cloud API** oficial de Meta.
-5. Recuerda qué correos ya envió para no repetir, y acumula un historial para comparar contra el mes anterior.
+5. Con `whatsapp.confirmar: true`, envía primero una **prueba** a `whatsapp.numero_prueba` y solo
+   lo envía a los destinatarios cuando se **confirma**.
+6. Recuerda qué correos ya envió para no repetir, y acumula un historial para comparar contra el mes anterior.
 
 Se ejecuta con doble clic, por consola o desde una tarea programada de Windows (`--programar 30`).
 
@@ -91,6 +93,16 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
 - **Nombres** (asesores y supervisores) se muestran con `nombre_legible()` (`APELLIDO,NOMBRE` → `Apellido, Nombre`, en Title Case).
 - **No repetir envíos**: el `Message-ID` del correo enviado se guarda en `procesados.json`. Si el
   correo más reciente ya fue enviado, no se hace nada (aunque existan correos más viejos sin enviar).
+- **Prueba y confirmación** (`whatsapp.confirmar: true`; si falta la clave, envío directo):
+  1. Corte nuevo → se copia a `pendiente/` (texto, resumen corto e imágenes) y se envía **solo** a
+     `numero_prueba`, con el aviso "🧪 ENVÍO DE PRUEBA" delante del texto. Aún no va a `procesados.json`.
+  2. Confirmar envía a `destinatarios` **lo guardado en `pendiente/`** (no se recalcula) y recién
+     entonces registra el `Message-ID`. Formas: responder `S` en la consola (solo si `interactivo()`:
+     doble clic/cmd, nunca la tarea programada), `--confirmar` o `CONFIRMAR_ENVIO.bat`.
+  3. `--descartar` / `DESCARTAR_ENVIO.bat` / responder `D`: no envía y lo marca procesado.
+  - Mientras está pendiente, las ejecuciones programadas no repiten la prueba. Si llega un corte
+    más nuevo, reemplaza al pendiente (con aviso) y se prueba el nuevo.
+  - `--reenviar` borra también `pendiente/`. Con `--eml`/`--archivo` no se marca nada como procesado.
 
 > Error conocido del dashboard de Excel (no de este programa): las hojas MOTIVOS DESPERDICIO,
 > TENDENCIA MENSUAL y "vs. mes anterior" usan rangos `DATA!$x$2:$x$714`, pero DATA ya tiene
@@ -119,8 +131,10 @@ python reporte.py --prueba                 # busca el correo real (según config
 pip install pyinstaller && python build_exe.py   # genera dist/CorteOportunidades/ y el .zip
 ```
 
-Opciones del CLI: `--config`, `--archivo`, `--eml`, `--prueba`, `--reenviar`, `--programar MIN`,
-`--desprogramar`, `--autoprueba`, `--sin-pausa`, `--version`.
+Opciones del CLI: `--config`, `--archivo`, `--eml`, `--prueba`, `--reenviar`, `--confirmar`,
+`--descartar`, `--programar MIN`, `--desprogramar`, `--autoprueba`, `--sin-pausa`, `--version`.
+`--prueba` no envía nada (ni siquiera la prueba de WhatsApp); el envío de prueba es el flujo normal
+con `confirmar: true`.
 
 ## 6. Requisitos del ejecutable portable (no romper)
 
@@ -151,7 +165,7 @@ Opciones del CLI: `--config`, `--archivo`, `--eml`, `--prueba`, `--reenviar`, `-
 Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 
 - **Nunca** commitear Excel, `.eml`, `config.yaml`, `credenciales.env`, `historial.csv`,
-  `procesados.json`, `log.txt`, `salida/` ni `personal/` (ya están en `.gitignore`).
+  `procesados.json`, `pendiente/`, `log.txt`, `salida/` ni `personal/` (ya están en `.gitignore`).
 - **Nunca** poner nombres, códigos de asesor, correos, servidores o cifras reales en código,
   comentarios, docstrings, pruebas o commits. En ejemplos usa datos inventados
   (`MARIA,JOSE PEREZGOMEZ`, `E9000`, `mail.tuempresa.com`).
@@ -167,6 +181,8 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   últimas 24 h. Para iniciar la conversación hay que usar una **plantilla aprobada**
   (`whatsapp.modo: plantilla`, una variable `{{1}}` = `resumen_corto()`, máximo 1024 caracteres).
 - Texto ≤ 4096 caracteres. No hay envío a grupos.
+- El número de prueba también está sujeto a la regla de 24 h: escribe tú primero al número emisor
+  (o usa `modo: plantilla`) antes de esperar la prueba.
 - En pruebas, `requests.post` se simula con `unittest.mock`: **nunca** llamar a la API real en tests.
 
 ## 9. Convenciones

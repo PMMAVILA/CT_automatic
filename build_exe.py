@@ -71,6 +71,9 @@ def main() -> int:
         "WHATSAPP_TOKEN=\n"
         "# Solo si en config.yaml usas origen: imap\n"
         "CORREO_PASSWORD=\n", encoding="utf-8")
+    # Accesos de doble clic para el envío de prueba y confirmación
+    for nombre, opcion in [("CONFIRMAR_ENVIO.bat", "--confirmar"), ("DESCARTAR_ENVIO.bat", "--descartar")]:
+        (carpeta / nombre).write_text(f'@echo off\r\n"%~dp0{NOMBRE}.exe" {opcion}\r\n', encoding="ascii")
     (carpeta / "personal" / "COPIA_AQUI_EL_DASHBOARD.txt").write_text(
         "Copia aquí tu Dashboard_OPORTUNIDADES...xlsx (solo se lee la hoja CRUCE)\n"
         "y revisa que el nombre coincida con 'personal_archivo' en config.yaml.\n", encoding="utf-8")

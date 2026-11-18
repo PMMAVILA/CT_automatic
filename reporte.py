@@ -11,6 +11,11 @@ Uso (igual con CorteOportunidades.exe en lugar de "python reporte.py"):
     python reporte.py --programar 30                   # tarea de Windows cada 30 min
     python reporte.py --desprogramar
     python reporte.py --autoprueba                     # prueba con datos inventados
+    python reporte.py --confirmar                      # envía a los destinatarios el corte ya probado
+    python reporte.py --descartar                      # no envía el corte pendiente
+
+Con whatsapp.confirmar: true cada corte nuevo se envía primero a whatsapp.numero_prueba
+y solo llega a los destinatarios después de confirmarlo.
 """
 from __future__ import annotations
 
@@ -35,7 +40,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -43,6 +48,7 @@ BASE = Path(sys.executable).resolve().parent if CONGELADO else Path(__file__).re
 # Archivos empaquetados dentro del .exe (config.ejemplo.yaml).
 RECURSOS = Path(getattr(sys, "_MEIPASS", BASE))
 ESTADO = BASE / "procesados.json"   # Message-IDs ya enviados, para no repetir
+PENDIENTE = BASE / "pendiente"      # corte enviado de prueba, esperando confirmación
 
 
 # ----------------------------------------------------------------- utilidades
@@ -159,7 +165,8 @@ def _guardar_adjunto(msg, salida: Path, extensiones: tuple[str, ...]) -> Path | 
 
 
 def descargar_adjunto(cfg: dict, salida: Path, eml: Path | None = None) -> tuple[Path, str, str] | None:
-    """Devuelve (ruta_excel, message_id, asunto) del correo más reciente no procesado."""
+    """Devuelve (ruta_excel, message_id, asunto) del correo más reciente no procesado.
+    El corte pendiente de confirmación cuenta como procesado (su prueba ya se envió)."""
     c = cfg["correo"]
     extensiones = tuple(e.lower() for e in c.get("extensiones", [".xlsx", ".xls"]))
     if eml:
@@ -170,6 +177,8 @@ def descargar_adjunto(cfg: dict, salida: Path, eml: Path | None = None) -> tuple
         mensajes = _mensajes_imap(c)
 
     procesados = set() if eml else leer_estado()
+    if not eml and (p := leer_pendiente()):
+        procesados.add(p["msg_id"])
     for msg in mensajes:
         msg_id = msg.get("Message-ID") or decodificar(msg["Subject"])
         if msg_id in procesados:
@@ -202,9 +211,11 @@ class WhatsApp:
             raise RuntimeError(f"Subida de imagen {r.status_code}: {r.text}")
         return r.json()["id"]
 
-    def enviar(self, texto: str, corto: str, imagenes: list[Path]) -> None:
+    def enviar(self, texto: str, corto: str, imagenes: list[Path],
+               numeros: list[str] | None = None) -> None:
+        """Envía a 'numeros' (por defecto, a los destinatarios configurados)."""
         media = [self.subir_imagen(p) for p in imagenes]
-        for numero in self.cfg["destinatarios"]:
+        for numero in (self.cfg["destinatarios"] if numeros is None else numeros):
             base = {"messaging_product": "whatsapp", "to": str(numero)}
             if self.cfg.get("modo") == "plantilla":
                 p = self.cfg["plantilla"]
@@ -217,6 +228,92 @@ class WhatsApp:
             for media_id in media:   # las imágenes solo llegan si la ventana de 24 h está abierta
                 self._post({**base, "type": "image", "image": {"id": media_id}})
             print(f"Enviado a {numero}")
+
+
+# ------------------------------------------------- envío de prueba y confirmación
+def leer_pendiente() -> dict | None:
+    try:
+        return json.loads((PENDIENTE / "pendiente.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def guardar_pendiente(datos: dict, imagenes: list[Path]) -> None:
+    """Copia el corte (texto e imágenes) a PENDIENTE, para que confirmar envíe
+    exactamente lo que se probó aunque 'salida' cambie después."""
+    anterior = leer_pendiente()
+    if anterior:
+        print(f"Aviso: se reemplaza el corte pendiente sin confirmar ({anterior['asunto'] or anterior['msg_id']}).")
+    shutil.rmtree(PENDIENTE, ignore_errors=True)
+    PENDIENTE.mkdir(parents=True)
+    for p in imagenes:
+        shutil.copy(p, PENDIENTE / p.name)
+    datos = {**datos, "imagenes": [p.name for p in imagenes], "creado": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}
+    (PENDIENTE / "pendiente.json").write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _cerrar_pendiente(p: dict) -> None:
+    if p.get("registrar"):
+        guardar_estado(leer_estado() | {p["msg_id"]})
+    shutil.rmtree(PENDIENTE, ignore_errors=True)
+
+
+def texto_de_prueba(texto: str, n_destinatarios: int) -> str:
+    aviso = (f"🧪 *ENVÍO DE PRUEBA* — aún no se envió a nadie más.\n"
+             f"Si está bien, confirma en la PC (CorteOportunidades.exe --confirmar) y se enviará "
+             f"a {n_destinatarios} destinatario(s).\n\n")
+    return aviso + texto
+
+
+def enviar_prueba(cfg: dict, texto: str, corto: str, imagenes: list[Path], datos: dict) -> None:
+    w = cfg["whatsapp"]
+    numero = str(w.get("numero_prueba") or "").strip()
+    if not numero:
+        sys.exit("Falta whatsapp.numero_prueba en config.yaml (o pon whatsapp.confirmar: false).")
+    n = len(w["destinatarios"])
+    guardar_pendiente({**datos, "texto": texto, "corto": corto}, imagenes)
+    WhatsApp(cfg).enviar(texto_de_prueba(texto, n), f"PRUEBA · {corto}", imagenes, [numero])
+    print(f"\nEnvío de PRUEBA hecho a {numero}. Revisa el WhatsApp de ese número.")
+
+
+def confirmar_pendiente(cfg: dict) -> bool:
+    """Envía a los destinatarios el corte que se probó. True si envió algo."""
+    p = leer_pendiente()
+    if not p:
+        print("No hay ningún corte pendiente de confirmar.")
+        return False
+    imagenes = [PENDIENTE / x for x in p["imagenes"]]
+    WhatsApp(cfg).enviar(p["texto"], p["corto"], imagenes)
+    _cerrar_pendiente(p)
+    print(f"Confirmado: se envió '{p['asunto'] or p['msg_id']}' a {len(cfg['whatsapp']['destinatarios'])} destinatario(s).")
+    return True
+
+
+def descartar_pendiente() -> None:
+    p = leer_pendiente()
+    if not p:
+        print("No hay ningún corte pendiente de confirmar.")
+        return
+    _cerrar_pendiente(p)          # queda como procesado: no se vuelve a probar
+    print(f"Descartado: '{p['asunto'] or p['msg_id']}' no se enviará.")
+
+
+def interactivo(args: argparse.Namespace) -> bool:
+    """Hay alguien frente a la consola (doble clic o cmd), no una tarea programada."""
+    return not args.sin_pausa and sys.stdin is not None and sys.stdin.isatty()
+
+
+def preguntar_confirmacion(cfg: dict) -> None:
+    n = len(cfg["whatsapp"]["destinatarios"])
+    resp = input(f"\n¿La prueba se ve bien? S = enviar a {n} destinatario(s) · D = descartar · "
+                 "Enter = dejar pendiente: ").strip().lower()
+    if resp in ("s", "si", "sí"):
+        confirmar_pendiente(cfg)
+    elif resp == "d":
+        descartar_pendiente()
+    else:
+        print("Queda pendiente. Para enviarlo: CorteOportunidades.exe --confirmar "
+              "(o doble clic en CONFIRMAR_ENVIO.bat).")
 
 
 # ---------------------------------------------------------- tarea programada
@@ -252,6 +349,8 @@ def argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--eml", type=Path, help="usar un correo guardado (.eml) en vez de buscarlo")
     ap.add_argument("--prueba", action="store_true", help="no envía por WhatsApp")
     ap.add_argument("--reenviar", action="store_true", help="ignora el registro de procesados")
+    ap.add_argument("--confirmar", action="store_true", help="enviar a los destinatarios el corte ya probado")
+    ap.add_argument("--descartar", action="store_true", help="no enviar el corte pendiente de confirmación")
     ap.add_argument("--programar", type=int, metavar="MIN", help="crear tarea de Windows cada MIN minutos")
     ap.add_argument("--desprogramar", action="store_true", help="eliminar la tarea de Windows")
     ap.add_argument("--autoprueba", action="store_true", help="prueba completa con datos inventados")
@@ -264,6 +363,12 @@ def main() -> None:
     args = argumentos()
     cargar_credenciales(BASE / "credenciales.env")
     cfg = cargar_config(args.config)
+    if args.confirmar:
+        confirmar_pendiente(cfg)
+        return
+    if args.descartar:
+        descartar_pendiente()
+        return
     e, r = cfg["excel"], cfg["reporte"]
     salida = ruta_local(r.get("carpeta_salida", "salida"))
     salida.mkdir(parents=True, exist_ok=True)
@@ -272,11 +377,17 @@ def main() -> None:
     if args.archivo:
         excel = args.archivo
     else:
-        if args.reenviar and ESTADO.exists():
-            ESTADO.unlink()
+        if args.reenviar:
+            ESTADO.unlink(missing_ok=True)
+            shutil.rmtree(PENDIENTE, ignore_errors=True)
         encontrado = descargar_adjunto(cfg, salida, args.eml)
         if not encontrado:
             print("No hay correos nuevos con Excel adjunto. Nada que hacer.")
+            if p := leer_pendiente():
+                print(f"Pendiente de confirmar desde {p['creado']}: {p['asunto'] or p['msg_id']}\n"
+                      "  → CorteOportunidades.exe --confirmar  (o --descartar)")
+                if interactivo(args):
+                    preguntar_confirmacion(cfg)
             return
         excel, msg_id, asunto = encontrado
 
@@ -313,9 +424,20 @@ def main() -> None:
         print("\nModo prueba: no se envió nada por WhatsApp.")
         return
 
-    WhatsApp(cfg).enviar(texto, corto, imagenes)
-    if msg_id and not args.eml:
-        guardar_estado(leer_estado() | {msg_id})
+    registrar = bool(msg_id) and not args.eml        # con --eml/--archivo no se marca procesado
+    if not cfg["whatsapp"].get("confirmar", False):
+        WhatsApp(cfg).enviar(texto, corto, imagenes)
+        if registrar:
+            guardar_estado(leer_estado() | {msg_id})
+        return
+
+    enviar_prueba(cfg, texto, corto, imagenes,
+                  {"msg_id": msg_id or asunto or str(excel), "asunto": asunto, "registrar": registrar,
+                   "corte": f"{corte.corte:%Y-%m-%d %H:%M}"})
+    if interactivo(args):
+        preguntar_confirmacion(cfg)
+    else:
+        print("Queda pendiente de confirmación: CorteOportunidades.exe --confirmar  (o --descartar)")
 
 
 class _Duplicar:

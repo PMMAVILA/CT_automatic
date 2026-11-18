@@ -104,11 +104,14 @@ def main() -> None:
     cfg["correo"]["origen"] = "imap"
     cfg["excel"]["personal_archivo"] = str(tmp / "personal.xlsx")
     cfg["reporte"].update(carpeta_salida=str(tmp / "salida"), historial=str(tmp / "historial.csv"))
+    cfg["whatsapp"]["confirmar"] = False          # envío directo; la confirmación se prueba aparte
     (tmp / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     reporte.ESTADO = tmp / "procesados.json"
+    reporte.PENDIENTE = tmp / "pendiente"
 
     buzon: list[bytes] = []
     llamadas: list[str] = []
+    mensajes: list[dict] = []                 # cuerpo de cada POST a /messages
 
     class IMAPFalso:
         def __init__(self, *a): self.literal = None
@@ -120,6 +123,8 @@ def main() -> None:
 
     def post_falso(url, **kw):
         llamadas.append(url.rsplit("/", 1)[-1] + ":" + str(kw.get("json", {}).get("type", "media")))
+        if "json" in kw:
+            mensajes.append(kw["json"])
         r = mock.Mock(ok=True)
         r.json.return_value = {"id": "MEDIA1"}
         return r
@@ -171,6 +176,64 @@ def main() -> None:
     assert (eq.groupby("supervisor")["puesto"].min() == 1).all()
     assert "customer_id" not in eq.columns
     verificar_supervisores()
+
+    # Envío de prueba → confirmación (whatsapp.confirmar: true)
+    PRUEBA, DEST = "51900000001", ["51900000002", "51900000003"]
+    cfg["whatsapp"].update(confirmar=True, numero_prueba=PRUEBA, destinatarios=DEST)
+    cfg["correo"]["origen"] = "imap"
+    (tmp / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    reporte.ESTADO.unlink()
+    argv = ["reporte.py", "--config", str(tmp / "config.yaml")]
+    destinos = lambda: [m["to"] for m in mensajes]
+    with mock.patch("imaplib.IMAP4_SSL", IMAPFalso), mock.patch("requests.post", post_falso), \
+            mock.patch.dict("os.environ", env), mock.patch.object(reporte, "interactivo", lambda a: False):
+        mensajes.clear()
+        with mock.patch.object(sys, "argv", argv):
+            reporte.main()                                  # 1) solo al número de prueba
+        assert set(destinos()) == {PRUEBA}, f"la prueba llegó a otros números: {set(destinos())}"
+        assert "ENVÍO DE PRUEBA" in mensajes[0]["text"]["body"]
+        assert sum(m["type"] == "image" for m in mensajes) == 4
+        assert reporte.leer_pendiente()["msg_id"] == "<nov@x>"
+        assert not reporte.ESTADO.exists(), "no debe marcarse enviado antes de confirmar"
+
+        mensajes.clear()
+        with mock.patch.object(sys, "argv", argv):
+            reporte.main()                                  # 2) tarea programada otra vez
+        assert not mensajes, "repitió la prueba de un corte pendiente"
+
+        with mock.patch.object(sys, "argv", argv + ["--confirmar"]):
+            reporte.main()                                  # 3) confirmación
+        assert sorted(set(destinos())) == DEST and destinos().count(PRUEBA) == 0
+        assert "ENVÍO DE PRUEBA" not in mensajes[0]["text"]["body"]
+        assert sum(m["type"] == "image" for m in mensajes) == 4 * len(DEST)
+        assert "<nov@x>" in reporte.ESTADO.read_text() and reporte.leer_pendiente() is None
+
+        mensajes.clear()
+        with mock.patch.object(sys, "argv", argv):
+            reporte.main()                                  # 4) ya enviado: nada
+        with mock.patch.object(sys, "argv", argv + ["--confirmar"]):
+            reporte.main()                                  #    y no hay nada que confirmar
+        assert not mensajes
+
+        # Corte nuevo con alguien en la consola: responde S → prueba y envío en la misma ejecución
+        buzon.append(correo_con(generar(tmp, 2026, 11, 18, 16), "<nov16@x>"))
+        with mock.patch.object(reporte, "interactivo", lambda a: True), \
+                mock.patch("builtins.input", lambda *_: "s"), mock.patch.object(sys, "argv", argv):
+            reporte.main()
+        assert set(destinos()[:5]) == {PRUEBA} and sorted(set(destinos()[5:])) == DEST, destinos()
+        assert "<nov16@x>" in reporte.ESTADO.read_text()
+
+        # Corte nuevo que se descarta: no llega a los destinatarios y no se vuelve a probar
+        mensajes.clear()
+        buzon.append(correo_con(generar(tmp, 2026, 11, 18, 17), "<nov17@x>"))
+        with mock.patch.object(sys, "argv", argv):
+            reporte.main()
+        with mock.patch.object(sys, "argv", argv + ["--descartar"]):
+            reporte.main()
+        with mock.patch.object(sys, "argv", argv):
+            reporte.main()
+        assert set(destinos()) == {PRUEBA} and len([m for m in mensajes if m["type"] == "text"]) == 1
+        assert "<nov17@x>" in reporte.ESTADO.read_text() and reporte.leer_pendiente() is None
     hist = pd.read_csv(tmp / "historial.csv")
     assert "customer_id" not in hist.columns, "el historial no debe guardar datos del cliente"
     print(f"\nOK — prueba simulada superada. Archivos generados en {tmp}")

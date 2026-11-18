@@ -20,7 +20,8 @@ Cada push compila el `.exe` en GitHub Actions: **Actions → Build portable Wind
    "Directorio local"; agrega `/INBOX` al final y usa `/` en lugar de `\`.
 3. **IMAP** (`correo.origen: imap`): completa `servidor_imap`, `puerto`, `usuario` y `carpeta`.
 4. Copia el dashboard (hoja `CRUCE`) a `personal/` o ajusta `excel.personal_archivo`.
-5. Completa `whatsapp.phone_number_id` y `whatsapp.destinatarios`.
+5. Completa `whatsapp.phone_number_id`, `whatsapp.destinatarios` y `whatsapp.numero_prueba`
+   (con `confirmar: true` cada corte llega primero solo a ese número y se envía al confirmar).
 
 ### Credenciales (nunca en `config.yaml`)
 
@@ -37,7 +38,9 @@ En `credenciales.env` junto al `.exe` (formato `CLAVE=valor`) o como variables d
 pip install -r requirements.txt
 python prueba_simulada.py                 # prueba con datos inventados; debe terminar en "OK —"
 python reporte.py --prueba                # busca el correo real, no envía
-python reporte.py                         # flujo completo
+python reporte.py                         # con confirmar: true → prueba a numero_prueba y pregunta
+python reporte.py --confirmar             # envía a los destinatarios el corte probado
+python reporte.py --descartar             # no lo envía
 python reporte.py --programar 30          # tarea de Windows cada 30 min (sin administrador)
 ```
 
