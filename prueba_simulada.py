@@ -340,7 +340,10 @@ def verificar_sin_chequeos_de_visibilidad() -> None:
     import whatsapp_web
     prohibidos = {"locator", "wait_for_selector", "wait_for", "click", "fill", "hover", "check",
                   "inner_text", "text_content", "set_input_files", "is_visible", "query_selector"}
-    arbol = ast.parse(Path(whatsapp_web.__file__).read_text(encoding="utf-8"))
+    fuente = Path(whatsapp_web.__file__)
+    if not fuente.exists():                     # dentro del .exe no está el código fuente
+        return
+    arbol = ast.parse(fuente.read_text(encoding="utf-8"))
     usados = sorted({f"{n.func.attr} (línea {n.lineno})" for n in ast.walk(arbol)
                      if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in prohibidos})
     assert not usados, f"whatsapp_web.py usa acciones de Playwright no compatibles con Edge viejo: {usados}"
