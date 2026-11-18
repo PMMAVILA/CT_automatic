@@ -3,6 +3,8 @@ salida/
 personal/
 procesados.json
 pendiente/
+whatsapp_sesion/
+whatsapp_error.png
 historial.csv
 log.txt
 __pycache__/

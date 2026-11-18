@@ -43,17 +43,23 @@ reporte:
   imagenes: true                     # enviar las imágenes (resumen, ranking, supervisores y equipos)
 
 whatsapp:
-  # WhatsApp Business Cloud API (oficial de Meta)
+  # metodo:
+  #   web -> tu propio WhatsApp, por WhatsApp Web automatizado en Edge (escaneas el QR una vez)
+  #   api -> WhatsApp Business Cloud API de Meta (necesita phone_number_id y WHATSAPP_TOKEN)
+  metodo: web
+  # Destinatarios: números con código de país (sin "+" ni espacios) o, con metodo: web,
+  # el nombre exacto de un chat o grupo, por ejemplo "Supervisores MDY".
+  destinatarios:
+    - "51987654321"
+  # Solo con metodo: api
   version_api: v23.0
   phone_number_id: "123456789012345" # ID del número emisor (panel de Meta)
-  destinatarios:                     # formato internacional sin "+" ni espacios
-    - "51987654321"
   # Envío de prueba y confirmación:
   #   true  -> cada corte nuevo va primero SOLO a numero_prueba; llega a los destinatarios
   #            cuando lo confirmas (en pantalla, o con --confirmar / CONFIRMAR_ENVIO.bat)
   #   false -> se envía directo a los destinatarios
   confirmar: true
-  numero_prueba: "51900000000"       # tu propio número, para revisar el corte antes de enviarlo
+  numero_prueba: "51900000000"       # tu propio número (o un chat tuyo), para revisar el corte antes
   # modo:
   #   texto     -> texto completo + imágenes (solo si el destinatario escribió en las últimas 24 h)
   #   plantilla -> plantilla aprobada con el resumen en {{1}} (para iniciar conversación)
@@ -61,3 +67,10 @@ whatsapp:
   plantilla:
     nombre: corte_oportunidades
     idioma: es
+
+whatsapp_web:                        # solo con whatsapp.metodo: web
+  navegador: msedge                  # msedge (viene con Windows), chrome, o la ruta de un navegador
+  visible: true                      # mostrar la ventana mientras envía (más confiable)
+  carpeta_sesion: whatsapp_sesion    # aquí queda la sesión vinculada (no la compartas)
+  espera_qr_seg: 180                 # tiempo para escanear el QR la primera vez
+  # selectores: {}                   # solo si WhatsApp Web cambia su página (ver whatsapp_web.py)

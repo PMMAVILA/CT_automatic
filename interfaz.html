@@ -241,8 +241,24 @@ textarea { min-height: 70px; resize: vertical; }
 
       <div class="tarjeta">
         <h2>WhatsApp</h2>
-        <p class="sub">Cuenta de WhatsApp Business (Cloud API de Meta).</p>
-        <div class="dos">
+        <p class="sub">Cómo se envía el corte.</p>
+        <div class="campo opciones">
+          <label class="opcion"><input type="radio" name="metodo" value="web"><span>Mi WhatsApp (WhatsApp Web)<small>Se envía desde tu WhatsApp, automatizando WhatsApp Web en Edge. Escaneas el QR una vez. Puede enviar a grupos.</small></span></label>
+          <label class="opcion"><input type="radio" name="metodo" value="api"><span>WhatsApp Business API<small>Cuenta oficial de Meta con token. Solo a números, con la regla de 24 h.</small></span></label>
+        </div>
+        <div id="campos-web">
+          <div class="campo">
+            <label>Sesión de WhatsApp Web</label>
+            <div class="fila"><span id="chip-vinculado" class="chip no"><span class="punto"></span>—</span>
+              <button type="button" class="btn" data-accion="vincular" id="btn-vincular">Vincular WhatsApp</button></div>
+            <p class="ayuda">Se abre Edge con WhatsApp Web: en tu celular entra a WhatsApp › Dispositivos vinculados › Vincular un dispositivo y escanea el código. La sesión queda guardada en la carpeta del programa (whatsapp_sesion); no la compartas.</p>
+          </div>
+          <div class="campo">
+            <label class="interruptor"><input type="checkbox" id="visible" name="visible"> Mostrar la ventana de WhatsApp mientras envía</label>
+            <p class="ayuda">Recomendado. Si la ocultas, el envío es en segundo plano (WhatsApp Web a veces lo rechaza).</p>
+          </div>
+        </div>
+        <div id="campos-api" class="dos">
           <div class="campo"><label for="phone_number_id">ID del número emisor</label><input type="text" id="phone_number_id" name="phone_number_id"><p class="ayuda">"Phone number ID" en el panel de Meta.</p></div>
           <div class="campo"><label for="token">Token de acceso</label><input type="password" id="token" name="token" placeholder="(sin cambios)"><p class="ayuda" id="ayuda-token"></p></div>
         </div>
@@ -251,14 +267,14 @@ textarea { min-height: 70px; resize: vertical; }
           <p class="ayuda">Cada corte nuevo llega primero solo al número de prueba; se envía a los destinatarios cuando lo confirmas.</p>
         </div>
         <div class="dos">
-          <div class="campo"><label for="numero_prueba">Número de prueba</label><input type="text" id="numero_prueba" name="numero_prueba" placeholder="51987654321"><p class="ayuda">Tu número, con código de país, sin + ni espacios.</p></div>
-          <div class="campo"><label for="modo">Tipo de mensaje</label>
+          <div class="campo"><label for="numero_prueba">Número de prueba</label><input type="text" id="numero_prueba" name="numero_prueba" placeholder="51987654321"><p class="ayuda">Tu número con código de país (te llega a "Mensajes para mí"), o el nombre de un chat tuyo.</p></div>
+          <div class="campo" id="campo-modo"><label for="modo">Tipo de mensaje</label>
             <select id="modo" name="modo"><option value="texto">Texto completo e imágenes</option><option value="plantilla">Plantilla aprobada (resumen)</option></select>
             <p class="ayuda">Texto e imágenes solo llegan si el destinatario escribió en las últimas 24 h.</p></div>
         </div>
         <div class="campo"><label for="destinatarios">Destinatarios</label>
-          <textarea id="destinatarios" name="destinatarios" placeholder="51987654321&#10;51912345678"></textarea>
-          <p class="ayuda">Un número por línea, con código de país.</p></div>
+          <textarea id="destinatarios" name="destinatarios" placeholder="51987654321&#10;Supervisores MDY"></textarea>
+          <p class="ayuda">Uno por línea: un número con código de país, o (con Mi WhatsApp) el nombre exacto de un chat o grupo.</p></div>
       </div>
 
       <div class="pie-form">
@@ -350,13 +366,18 @@ function pintarChecklist() {
   if (c.origen === "thunderbird") it(true, "Correo desde Thunderbird", c.thunderbird_auto ? "detección automática" : c.thunderbird_carpeta);
   else it(Boolean(c.servidor_imap && c.usuario && c.password), "Correo por IMAP", c.servidor_imap || "falta el servidor", true);
   it(c.personal_existe, "Planilla de personal", c.personal_existe ? c.personal_archivo : "no se encontró el archivo", true);
-  it(Boolean(c.phone_number_id && !/^1234567890/.test(c.phone_number_id)), "ID del número de WhatsApp", c.phone_number_id || "falta", true);
-  it(c.token, "Token de WhatsApp", c.token ? "configurado" : "falta", true);
+  if (c.metodo === "web") {
+    items.push(`<li><span class="marca ${c.vinculado ? "si" : "no"}">${c.vinculado ? "✓" : "✕"}</span><span>WhatsApp Web vinculado${c.vinculado ? "" : ' · <button class="enlace" data-accion-lista="vincular">vincular ahora</button>'}</span><span class="det">${c.vinculado ? "desde " + esc(fecha(c.vinculado)) : "escanea el QR una vez"}</span></li>`);
+  } else {
+    it(Boolean(c.phone_number_id && !/^1234567890/.test(c.phone_number_id)), "ID del número de WhatsApp", c.phone_number_id || "falta", true);
+    it(c.token, "Token de WhatsApp", c.token ? "configurado" : "falta", true);
+  }
   if (c.confirmar) it(Boolean(c.numero_prueba && c.numero_prueba !== "51900000000"), "Número de prueba", c.numero_prueba || "falta", true);
   it(c.destinatarios.length > 0, "Destinatarios", c.destinatarios.length + " número(s)", true);
-  if (c.modo === "texto") it(null, "Regla de 24 h de WhatsApp", "escribe primero al número de la empresa");
+  if (c.metodo === "api" && c.modo === "texto") it(null, "Regla de 24 h de WhatsApp", "escribe primero al número de la empresa");
   $("#checklist").innerHTML = items.join("");
   $$("#checklist [data-ir]").forEach(b => b.onclick = () => irA(b.dataset.ir));
+  $$("#checklist [data-accion-lista]").forEach(b => b.onclick = () => accion(b.dataset.accionLista));
 }
 
 function pintarPreview() {
@@ -379,7 +400,8 @@ function pintarPreview() {
 // ------------------------------------------------------------ acciones
 const TITULOS = { ejecutar: "Buscando correo y enviando", generar: "Generando el corte", confirmar: "Enviando a los destinatarios",
   descartar: "Descartando el corte pendiente", reenviar: "Reenviando el último corte", autoprueba: "Probando el programa",
-  programar: "Programando la tarea", desprogramar: "Quitando la tarea" };
+  programar: "Programando la tarea", desprogramar: "Quitando la tarea",
+  vincular: "Vinculando WhatsApp Web (escanea el QR en la ventana de Edge)" };
 const CONFIRMAR = { confirmar: () => `¿Enviar el corte a los ${estado.config.destinatarios.length} destinatario(s)?`,
   descartar: () => "¿Descartar el corte pendiente? No se enviará.", reenviar: () => "¿Volver a procesar y enviar el último corte, aunque ya se haya enviado?" };
 
@@ -423,12 +445,20 @@ function llenarConfig() {
   if (c.thunderbird_auto) f.thunderbird_carpeta.value = "auto";
   f.destinatarios.value = c.destinatarios.join("\n");
   f.confirmar.checked = c.confirmar;
+  f.metodo.value = c.metodo; f.visible.checked = c.visible;
+  const chip = $("#chip-vinculado");
+  chip.className = "chip " + (c.vinculado ? "si" : "no");
+  chip.innerHTML = `<span class="punto"></span>${c.vinculado ? "Vinculado · " + esc(fecha(c.vinculado)) : "Sin vincular"}`;
+  $("#btn-vincular").textContent = c.vinculado ? "Volver a vincular / comprobar" : "Vincular WhatsApp";
   f.token.value = ""; f.password.value = "";
   $("#ayuda-token").textContent = c.token ? "Ya hay un token guardado. Déjalo vacío para no cambiarlo." : "Se guarda en credenciales.env, nunca en config.yaml.";
   $("#ayuda-password").textContent = c.password ? "Ya hay una contraseña guardada." : "Se guarda en credenciales.env.";
   $("#ayuda-personal").textContent = c.personal_existe ? "✓ Encontrado." : "✕ No se encontró ese archivo.";
-  mostrarOrigen();
+  mostrarOrigen(); mostrarMetodo();
 }
+function mostrarMetodo() { const web = $("#form-config").metodo.value !== "api";
+  $("#campos-web").classList.toggle("oculto", !web); $("#campos-api").classList.toggle("oculto", web); $("#campo-modo").classList.toggle("oculto", web); }
+$$("input[name=metodo]").forEach(r => r.onchange = mostrarMetodo);
 function mostrarOrigen() { const tb = $("#form-config").origen.value !== "imap"; $("#campos-tb").classList.toggle("oculto", !tb); $("#campos-imap").classList.toggle("oculto", tb); }
 $$("input[name=origen]").forEach(r => r.onchange = mostrarOrigen);
 $("#btn-detectar").onclick = async () => {
@@ -442,7 +472,8 @@ $("#form-config").onsubmit = async ev => {
   ev.preventDefault();
   const f = ev.target, datos = Object.fromEntries(new FormData(f));
   datos.confirmar = f.confirmar.checked;
-  datos.destinatarios = f.destinatarios.value.split(/[\s,;]+/).filter(Boolean);
+  datos.visible = f.visible.checked;
+  datos.destinatarios = f.destinatarios.value.split("\n").map(s => s.trim()).filter(Boolean);
   try { await api("/api/config", datos); toast("Configuración guardada"); await refrescar(); llenarConfig(); }
   catch (e) { toast("No se pudo guardar: " + e.message); }
 };

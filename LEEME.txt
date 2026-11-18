@@ -19,6 +19,7 @@ Se crean solos al usarlo:
   procesados.json          correos ya enviados (para no repetir)
   pendiente\               corte enviado de prueba que espera tu confirmación
   log.txt                  registro de cada ejecución
+  whatsapp_sesion\         tu sesión de WhatsApp Web (NO la compartas ni la copies a otra PC)
 
 Primeros pasos
 --------------
@@ -31,15 +32,18 @@ la uses). Todo se hace desde ahí:
      bandeja (la carpeta donde llegan los correos de Oportunidades).
    - Planilla de personal: copia el dashboard a la carpeta personal\ o
      escribe dónde está.
-   - WhatsApp: ID del número emisor, token, tu número de prueba y los
-     destinatarios. Pulsa "Guardar configuración".
+   - WhatsApp: elige "Mi WhatsApp (WhatsApp Web)" y pulsa "Vincular WhatsApp":
+     se abre Edge con un código QR; en tu celular entra a WhatsApp >
+     Dispositivos vinculados > Vincular un dispositivo y escanéalo (solo la
+     primera vez). Pon tu número de prueba y los destinatarios: números con
+     código de país o el nombre exacto de un grupo. Pulsa "Guardar".
    La "Lista de verificación" de Inicio te dice qué falta.
 2. Inicio > "Generar sin enviar": arma el corte y lo muestra en la vista
    previa (texto como en WhatsApp y las 4 imágenes). No envía nada.
 3. Inicio > "Buscar correo y enviar prueba": el corte llega SOLO a tu número
    de prueba. Revísalo en tu WhatsApp y pulsa "Confirmar y enviar" (o
-   "Descartar"). Para que te llegue, escríbele antes al número de WhatsApp de
-   la empresa (regla de 24 horas de WhatsApp).
+   "Descartar"). Mientras envía verás la ventana de WhatsApp Web trabajando:
+   no la uses ni la cierres hasta que termine.
 4. Envío automático: pon cada cuántos minutos y pulsa "Programar". Con cada
    corte nuevo te llega la prueba; confírmala desde la interfaz o con doble
    clic en CONFIRMAR_ENVIO.bat (DESCARTAR_ENVIO.bat para no enviarlo).

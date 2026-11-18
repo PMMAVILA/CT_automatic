@@ -215,6 +215,137 @@ def verificar_interfaz(tmp: Path) -> None:
         servidor.server_close()
 
 
+# Copia mínima de WhatsApp Web (misma estructura que usan los selectores de whatsapp_web.py)
+WHATSAPP_FALSO = r"""<!doctype html><html><head><meta charset="utf-8"><title>WhatsApp</title></head><body>
+<div id="app"></div>
+<script>
+const CHATS = ["Supervisores MDY", "Familia"];
+const registrar = d => fetch("/registro", {method: "POST", body: JSON.stringify(d)});
+function render() {
+  const app = document.getElementById("app");
+  if (!localStorage.vinculado) {               // pide QR y "lo escanean" a los 1.5 s
+    app.innerHTML = '<canvas aria-label="Scan this QR code to link a device!"></canvas>';
+    setTimeout(() => { localStorage.vinculado = "1"; render(); }, 1500); return;
+  }
+  app.innerHTML = `<div id="side"><div contenteditable="true" data-tab="3" id="buscar"></div>
+    <div id="pane-side" style="min-height:200px"></div></div><div id="principal"></div>`;
+  const buscar = document.getElementById("buscar");
+  buscar.addEventListener("input", () => {
+    const q = buscar.innerText.trim().toLowerCase();
+    document.getElementById("pane-side").innerHTML = CHATS.filter(c => q && c.toLowerCase().includes(q))
+      .map(c => `<div><span title="${c}">${c}</span></div>`).join("");
+    document.querySelectorAll("#pane-side span[title]").forEach(s => s.onclick = () => abrir(s.title));
+  });
+  const phone = new URLSearchParams(location.search).get("phone");
+  if (location.pathname.startsWith("/send") && phone) {
+    if (phone.startsWith("000")) document.getElementById("principal").innerHTML =
+      '<div role="dialog">El número de teléfono compartido a través de la dirección URL no es válido.</div>';
+    else setTimeout(() => abrir(phone), 300);
+  }
+}
+function abrir(chat) {
+  const p = document.getElementById("principal");
+  p.innerHTML = `<div id="main"><div id="msgs"></div><footer><span data-icon="plus-rounded" aria-label="Adjuntar"></span>
+    <div contenteditable="true" data-tab="10" id="caja"></div></footer></div>`;
+  const caja = document.getElementById("caja");
+  caja.addEventListener("paste", e => {
+    e.preventDefault();
+    const files = [...e.clipboardData.files];
+    if (files.length) return vista(chat, files.length);
+    caja.innerText = e.clipboardData.getData("text/plain");
+  });
+  caja.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); registrar({chat, tipo: "texto", texto: caja.innerText});
+      caja.innerText = ""; pendiente(); }
+  });
+  document.querySelector('[aria-label="Adjuntar"]').onclick = () => {
+    const i = document.createElement("input"); i.type = "file"; i.multiple = true; i.accept = "image/*,video/mp4";
+    i.style.display = "none"; i.onchange = () => vista(chat, i.files.length); document.body.appendChild(i);
+  };
+}
+function vista(chat, n) {
+  const d = document.createElement("div"); d.setAttribute("role", "dialog");
+  d.innerHTML = '<div contenteditable="true" aria-label="Añade un comentario"></div>';
+  document.body.appendChild(d);
+  d.querySelector("[contenteditable]").addEventListener("keydown", e => {
+    if (e.key === "Enter") { e.preventDefault(); registrar({chat, tipo: "imagenes", n}); d.remove(); pendiente(); }
+  });
+}
+function pendiente() {                         // relojito que desaparece al "enviarse"
+  const s = document.createElement("span"); s.setAttribute("data-icon", "msg-time");
+  document.getElementById("msgs").appendChild(s); setTimeout(() => s.remove(), 400);
+}
+render();
+</script></body></html>"""
+
+
+def verificar_whatsapp_web(tmp: Path) -> None:
+    """Automatización de WhatsApp Web contra la copia falsa (sin internet ni WhatsApp real)."""
+    import json as _json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import whatsapp_web
+
+    registro: list[dict] = []
+
+    class Falso(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            cuerpo = WHATSAPP_FALSO.encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(cuerpo))); self.end_headers(); self.wfile.write(cuerpo)
+        def do_POST(self):
+            registro.append(_json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(204); self.end_headers()
+
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        print("Aviso: no se probó WhatsApp Web (Linux sin pantalla; usa xvfb-run python prueba_simulada.py)")
+        return
+    servidor = ThreadingHTTPServer(("127.0.0.1", 0), Falso)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    chromium = Path("/opt/pw-browsers/chromium")
+    cfg = {"whatsapp": {"destinatarios": ["+51 911 111 111", "Supervisores MDY"]},
+           "whatsapp_web": {"url": f"http://127.0.0.1:{servidor.server_address[1]}", "visible": False,
+                            "navegador": str(chromium) if chromium.exists() else "msedge",
+                            "carpeta_sesion": str(tmp / "wa_sesion"), "espera_qr_seg": 30}}
+    texto = "📊 *OPORTUNIDADES MDY*\n\nlínea 2 con ñ y emojis ✅\núltima línea"
+    imagenes = sorted((tmp / "salida").glob("corte_*.png"))
+    try:
+        wa = whatsapp_web.WhatsAppWeb(cfg, tmp)
+        try:
+            wa.enviar(texto, "", imagenes)          # oculto y sin vincular → error claro
+            raise AssertionError("debió pedir vincular WhatsApp Web")
+        except whatsapp_web.ErrorWhatsAppWeb as e:
+            if "No pude abrir el navegador" in str(e):
+                print(f"Aviso: no se probó WhatsApp Web en esta PC ({e})")
+                return
+            assert "no está vinculado" in str(e), e
+        wa.vincular()                               # muestra el QR y lo "escanean"
+        assert wa.vinculado(), "no quedó marcado como vinculado"
+
+        wa.enviar(texto, "", imagenes)
+        por_chat = {}
+        for r in registro:
+            por_chat.setdefault(r["chat"], []).append(r)
+        assert set(por_chat) == {"51911111111", "Supervisores MDY"}, registro
+        for chat, msgs in por_chat.items():
+            assert msgs[0] == {"chat": chat, "tipo": "texto", "texto": texto}, msgs[0]
+            assert msgs[1] == {"chat": chat, "tipo": "imagenes", "n": len(imagenes)}, msgs[1]
+
+        registro.clear()                            # un destino falla: los demás igual se envían
+        try:
+            wa.enviar(texto, "", imagenes, ["00012345", "Supervisores MDY", "Grupo que no existe"])
+            raise AssertionError("debió avisar de los destinos que fallaron")
+        except whatsapp_web.ErrorWhatsAppWeb as e:
+            assert "Enviado a 1 de 3" in str(e) and "no es válido" in str(e) and "Grupo que no existe" in str(e), e
+        assert [r["chat"] for r in registro] == ["Supervisores MDY"] * 2, registro
+        assert whatsapp_web.limpiar_destino(" +51 (987) 654-321 ") == "51987654321"
+        assert whatsapp_web.limpiar_destino("Supervisores MDY") == "Supervisores MDY"
+    finally:
+        servidor.shutdown()
+
+
 def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="corte_"))
     cfg = yaml.safe_load((reporte.RECURSOS / "config.ejemplo.yaml").read_text(encoding="utf-8"))
@@ -222,6 +353,7 @@ def main() -> None:
     cfg["excel"]["personal_archivo"] = str(tmp / "personal.xlsx")
     cfg["reporte"].update(carpeta_salida=str(tmp / "salida"), historial=str(tmp / "historial.csv"))
     cfg["whatsapp"]["confirmar"] = False          # envío directo; la confirmación se prueba aparte
+    cfg["whatsapp"]["metodo"] = "api"             # Cloud API simulada; WhatsApp Web se prueba aparte
     (tmp / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     reporte.ESTADO = tmp / "procesados.json"
     reporte.PENDIENTE = tmp / "pendiente"
@@ -295,6 +427,7 @@ def main() -> None:
     verificar_supervisores()
     verificar_deteccion_thunderbird(tmp, buzon[1])
     verificar_interfaz(tmp)
+    verificar_whatsapp_web(tmp)
 
     # Envío de prueba → confirmación (whatsapp.confirmar: true)
     PRUEBA, DEST = "51900000001", ["51900000002", "51900000003"]

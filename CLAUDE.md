@@ -18,7 +18,8 @@ Un ejecutable portable para Windows (`CorteOportunidades.exe`) que, en la PC del
 2. Extrae el adjunto `OPORTUNIDADES_FC_PREMIUM_MDY_AAAAMMDD_HH.xlsx`.
 3. Reproduce los indicadores del dashboard de Excel del área (`Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY_<MES>.xlsx`).
 4. Arma el corte (texto con formato de WhatsApp y 4 imágenes PNG: resumen, ranking, supervisores y asesores por supervisor) y lo envía por la
-   **WhatsApp Business Cloud API** oficial de Meta.
+   **WhatsApp Web automatizado** (`whatsapp.metodo: web`, por defecto: tu propio WhatsApp en
+   Edge, tipo RPA) o por la **WhatsApp Business Cloud API** de Meta (`metodo: api`).
 5. Con `whatsapp.confirmar: true`, envía primero una **prueba** a `whatsapp.numero_prueba` y solo
    lo envía a los destinatarios cuando se **confirma**.
 6. Recuerda qué correos ya envió para no repetir, y acumula un historial para comparar contra el mes anterior.
@@ -32,6 +33,7 @@ Se ejecuta con doble clic, por consola o desde una tarea programada de Windows (
 ├── CLAUDE.md            # esta guía (sin el anexo de código)
 ├── reporte.py           # CLI y flujo: correo (Thunderbird/IMAP/.eml) → corte → WhatsApp; entrada del .exe
 ├── oportunidades.py     # lógica de negocio: lectura, cruce con personal, KPIs, rankings, motivos, texto
+├── whatsapp_web.py      # envío por WhatsApp Web automatizado (Playwright + Edge de Windows)
 ├── graficos.py          # imágenes PNG (matplotlib, backend Agg)
 ├── interfaz.py          # interfaz local (servidor HTTP en 127.0.0.1 + token); llama a reporte.main()
 ├── interfaz.html        # la página de la interfaz (va dentro del .exe)
@@ -173,7 +175,8 @@ con `confirmar: true`.
 - **Credenciales**: `credenciales.env` (CLAVE=valor) junto al `.exe` o variables de entorno.
   Nunca dentro de `config.yaml` ni en el código.
 - **Tarea programada**: `schtasks /Create /SC MINUTE` para el usuario actual (sin admin).
-- **Tamaño**: ~70 MB. Si agregas dependencias, revisa `EXCLUIR` en `build_exe.py`; no metas Qt,
+- **Tamaño**: ~110 MB (Playwright trae su `driver` con node; el navegador NO va dentro: se usa
+  el Edge de Windows con `channel="msedge"`, o Chrome). Si agregas dependencias, revisa `EXCLUIR` en `build_exe.py`; no metas Qt,
   tkinter ni scipy. El backend de matplotlib debe seguir siendo `Agg`.
 - **Compilación**: PyInstaller no compila de forma cruzada. El `.exe` de Windows lo genera
   `.github/workflows/build.yml` (Artifacts; con etiqueta `vX.Y.Z` → Releases).
@@ -185,7 +188,8 @@ con `confirmar: true`.
 Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 
 - **Nunca** commitear Excel, `.eml`, `config.yaml`, `credenciales.env`, `historial.csv`,
-  `procesados.json`, `pendiente/`, `log.txt`, `salida/` ni `personal/` (ya están en `.gitignore`).
+  `procesados.json`, `pendiente/`, `whatsapp_sesion/` (¡la sesión de WhatsApp!), `whatsapp_error.png`,
+  `log.txt`, `salida/` ni `personal/` (ya están en `.gitignore`).
 - **Nunca** poner nombres, códigos de asesor, correos, servidores o cifras reales en código,
   comentarios, docstrings, pruebas o commits. En ejemplos usa datos inventados
   (`MARIA,JOSE PEREZGOMEZ`, `E9000`, `mail.tuempresa.com`).
@@ -194,7 +198,26 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 - Antes de cada commit: `git diff --cached | grep -iE "E30[0-9]{5}|@|claro|mdy.*\.com"` no debe
   mostrar datos reales.
 
-## 8. WhatsApp Cloud API
+## 8. WhatsApp
+
+### WhatsApp Web automatizado (`metodo: web`, por defecto) — `whatsapp_web.py`
+- Playwright con `launch_persistent_context` sobre un perfil propio (`whatsapp_sesion/` junto al
+  `.exe`): el QR se escanea una vez ("Vincular WhatsApp" en la interfaz → `WhatsAppWeb.vincular()`).
+  Tras cada sesión correcta se escribe `whatsapp_sesion/vinculado.txt` (lo muestra la interfaz).
+- Destinos: número (solo dígitos, abre `/send?phone=`) o **nombre exacto de chat/grupo** (buscador).
+  `limpiar_destino()` decide cuál es cuál.
+- Texto e imágenes se **pegan** con un evento `paste` sintético (respeta saltos de línea y emojis);
+  si el texto no entra, se teclea con Shift+Enter. Imágenes: botón Adjuntar → input de fotos, o
+  pegadas. Se envía con Enter y se espera a que no quede el relojito `msg-time`.
+- Un destino que falla no frena a los demás; al final se lanza `ErrorWhatsAppWeb` con el resumen
+  y queda captura en `whatsapp_error.png`.
+- Los selectores están en `SELECTORES` y se pueden sobrescribir en `whatsapp_web.selectores`
+  (WhatsApp Web cambia su página sin aviso). **No se puede probar contra el WhatsApp real en CI**:
+  `prueba_simulada.py` usa una copia falsa (`WHATSAPP_FALSO`) con la misma estructura; si cambias
+  un selector, cambia también la copia falsa. En Linux sin pantalla: `xvfb-run python prueba_simulada.py`.
+- WhatsApp no permite oficialmente automatizar su app: volumen bajo, a contactos conocidos.
+
+### WhatsApp Business Cloud API (`metodo: api`)
 
 - `POST https://graph.facebook.com/<version>/<phone_number_id>/messages`, y `/media` para subir PNG.
 - **Regla de 24 h**: texto e imágenes libres solo llegan si el destinatario escribió en las
@@ -219,7 +242,8 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 
 - [ ] Destinatarios por campaña (cada supervisor recibe solo su campaña) → `whatsapp.destinatarios`
       como lista de `{numero, campanas}`.
-- [ ] Plantilla de WhatsApp aprobada y probada con la cuenta real (`modo: plantilla`).
+- [ ] Probar WhatsApp Web con la cuenta real y ajustar `SELECTORES` si hace falta.
+- [ ] Plantilla de WhatsApp aprobada y probada con la cuenta real (`modo: plantilla`, solo API).
 - [ ] Horario de envío (no enviar fuera de un rango, ej. 08:00–23:00).
 - [ ] Resumen de cierre de mes (último corte del mes) con tendencia mensual desde `historial.csv`.
 - [ ] Alertas: avisar si un corte esperado no llegó en X minutos.

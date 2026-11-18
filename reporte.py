@@ -43,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -347,6 +347,14 @@ class WhatsApp:
             print(f"Enviado a {numero}")
 
 
+def cliente_whatsapp(cfg: dict):
+    """whatsapp.metodo: web (WhatsApp Web automatizado, por defecto) o api (Cloud API de Meta)."""
+    if str(cfg["whatsapp"].get("metodo", "web")).lower() == "api":
+        return WhatsApp(cfg)
+    import whatsapp_web
+    return whatsapp_web.WhatsAppWeb(cfg, BASE)
+
+
 # ------------------------------------------------- envío de prueba y confirmación
 def leer_pendiente() -> dict | None:
     try:
@@ -377,7 +385,7 @@ def _cerrar_pendiente(p: dict) -> None:
 
 def texto_de_prueba(texto: str, n_destinatarios: int) -> str:
     aviso = (f"🧪 *ENVÍO DE PRUEBA* — aún no se envió a nadie más.\n"
-             f"Si está bien, confirma en la PC (CorteOportunidades.exe --confirmar) y se enviará "
+             f"Si está bien, confírmalo en la PC (en la interfaz o con CONFIRMAR_ENVIO.bat) y se enviará "
              f"a {n_destinatarios} destinatario(s).\n\n")
     return aviso + texto
 
@@ -389,7 +397,7 @@ def enviar_prueba(cfg: dict, texto: str, corto: str, imagenes: list[Path], datos
         sys.exit("Falta whatsapp.numero_prueba en config.yaml (o pon whatsapp.confirmar: false).")
     n = len(w["destinatarios"])
     guardar_pendiente({**datos, "texto": texto, "corto": corto}, imagenes)
-    WhatsApp(cfg).enviar(texto_de_prueba(texto, n), f"PRUEBA · {corto}", imagenes, [numero])
+    cliente_whatsapp(cfg).enviar(texto_de_prueba(texto, n), f"PRUEBA · {corto}", imagenes, [numero])
     print(f"\nEnvío de PRUEBA hecho a {numero}. Revisa el WhatsApp de ese número.")
 
 
@@ -400,7 +408,7 @@ def confirmar_pendiente(cfg: dict) -> bool:
         print("No hay ningún corte pendiente de confirmar.")
         return False
     imagenes = [PENDIENTE / x for x in p["imagenes"]]
-    WhatsApp(cfg).enviar(p["texto"], p["corto"], imagenes)
+    cliente_whatsapp(cfg).enviar(p["texto"], p["corto"], imagenes)
     _cerrar_pendiente(p)
     print(f"Confirmado: se envió '{p['asunto'] or p['msg_id']}' a {len(cfg['whatsapp']['destinatarios'])} destinatario(s).")
     return True
@@ -548,7 +556,7 @@ def main(argv: list[str] | None = None) -> None:
 
     registrar = bool(msg_id) and not args.eml        # con --eml/--archivo no se marca procesado
     if not cfg["whatsapp"].get("confirmar", False):
-        WhatsApp(cfg).enviar(texto, corto, imagenes)
+        cliente_whatsapp(cfg).enviar(texto, corto, imagenes)
         if registrar:
             guardar_estado(leer_estado() | {msg_id})
         return

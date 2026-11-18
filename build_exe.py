@@ -52,6 +52,9 @@ def main() -> int:
         "--add-data", f"{AQUI / 'config.ejemplo.yaml'}{os.pathsep}.",
         "--add-data", f"{AQUI / 'interfaz.html'}{os.pathsep}.",
         "--hidden-import", "prueba_simulada", "--hidden-import", "interfaz", "--hidden-import", "openpyxl",
+        "--hidden-import", "whatsapp_web",
+        # WhatsApp Web: Playwright y su programa auxiliar (driver); el navegador es el Edge de Windows
+        "--collect-submodules", "playwright", "--collect-data", "playwright",
         *[x for m in EXCLUIR for x in ("--exclude-module", m)],
     ]
     if (AQUI / "icono.ico").exists():

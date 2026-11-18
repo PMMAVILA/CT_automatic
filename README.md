@@ -25,6 +25,13 @@ Cada push compila el `.exe` en GitHub Actions: **Actions → Build portable Wind
 5. Completa `whatsapp.phone_number_id`, `whatsapp.destinatarios` y `whatsapp.numero_prueba`
    (con `confirmar: true` cada corte llega primero solo a ese número y se envía al confirmar).
 
+### WhatsApp
+
+- **`metodo: web`** (por defecto): tu propio WhatsApp por WhatsApp Web automatizado en Microsoft Edge.
+  En la interfaz, *Configuración → Vincular WhatsApp* y escanea el QR una vez. Destinatarios: números o
+  nombres exactos de chats/grupos. No necesita token.
+- **`metodo: api`**: WhatsApp Business Cloud API (necesita `phone_number_id` y `WHATSAPP_TOKEN`).
+
 ### Credenciales (nunca en `config.yaml`)
 
 En `credenciales.env` junto al `.exe` (formato `CLAVE=valor`) o como variables de entorno:

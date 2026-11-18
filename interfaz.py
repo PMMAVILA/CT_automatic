@@ -99,6 +99,7 @@ ACCIONES = {
     "descartar": ["--descartar"],
     "reenviar":  ["--reenviar"],
 }
+OTRAS = ("autoprueba", "programar", "desprogramar", "vincular")
 
 
 class App:
@@ -133,6 +134,12 @@ class App:
         corte_txt = salida / "corte.txt"
         pend = reporte.leer_pendiente()
         personal = reporte.ruta_local(e.get("personal_archivo"))
+        metodo = str(w.get("metodo", "web")).lower()
+        vinculado = None
+        if metodo != "api":
+            import whatsapp_web
+            vinculado = whatsapp_web.WhatsAppWeb(cfg, reporte.BASE).vinculado()
+        ww = cfg.get("whatsapp_web") or {}
         return {
             "version": reporte.__version__,
             "carpeta": str(reporte.BASE),
@@ -148,6 +155,9 @@ class App:
                 "destinatarios": [str(x) for x in w.get("destinatarios", []) or []],
                 "confirmar": bool(w.get("confirmar", False)),
                 "modo": w.get("modo", "texto"),
+                "metodo": "api" if metodo == "api" else "web",
+                "vinculado": vinculado,
+                "visible": bool(ww.get("visible", True)),
                 "token": self._credencial("WHATSAPP_TOKEN"),
                 "password": self._credencial("CORREO_PASSWORD"),
             },
@@ -179,13 +189,19 @@ class App:
                 c[k] = texto(k)
         if "personal_archivo" in datos:
             e["personal_archivo"] = texto("personal_archivo").replace("\\", "/")
-        for k in ("phone_number_id", "numero_prueba"):
-            if k in datos:
-                w[k] = re.sub(r"[^\d]", "", texto(k)) if k == "numero_prueba" else texto(k)
+        from whatsapp_web import limpiar_destino     # número → solo dígitos; nombre de grupo → tal cual
+        if "phone_number_id" in datos:
+            w["phone_number_id"] = texto("phone_number_id")
+        if "numero_prueba" in datos:
+            w["numero_prueba"] = limpiar_destino(texto("numero_prueba"))
         if "destinatarios" in datos:
             nums = datos["destinatarios"]
-            nums = nums if isinstance(nums, list) else re.split(r"[\s,;]+", str(nums))
-            w["destinatarios"] = [re.sub(r"[^\d]", "", n) for n in nums if re.sub(r"[^\d]", "", n)]
+            nums = nums if isinstance(nums, list) else str(nums).splitlines()
+            w["destinatarios"] = [d for d in (limpiar_destino(n) for n in nums) if d]
+        if "metodo" in datos:
+            w["metodo"] = "api" if datos["metodo"] == "api" else "web"
+        if "visible" in datos:
+            cfg.setdefault("whatsapp_web", {})["visible"] = bool(datos["visible"])
         if "confirmar" in datos:
             w["confirmar"] = bool(datos["confirmar"])
         if "modo" in datos:
@@ -214,7 +230,7 @@ class App:
 
     # ------------------------------------------------------------ acciones
     def lanzar(self, accion: str, extra: dict | None = None) -> tuple[bool, str]:
-        if accion not in (*ACCIONES, "autoprueba", "programar", "desprogramar"):
+        if accion not in (*ACCIONES, *OTRAS):
             return False, "Acción desconocida"
         t = self.trabajo
         with t.lock:
@@ -241,6 +257,9 @@ class App:
                         reporte.programar(int(extra.get("minutos") or 30))
                     elif accion == "desprogramar":
                         reporte.desprogramar()
+                    elif accion == "vincular":
+                        import whatsapp_web
+                        whatsapp_web.WhatsAppWeb(self.config(), reporte.BASE).vincular()
                     else:
                         # --sin-pausa: nunca preguntar por consola; la página tiene sus botones
                         reporte.main(["--config", str(self.ruta_config), "--sin-pausa", *ACCIONES[accion]])
