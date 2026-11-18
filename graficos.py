@@ -28,6 +28,12 @@ plt.rcParams.update({
 })
 
 
+def color_campana(c: Corte, nombre: str) -> str:
+    """Color fijo de cada campaña (según su orden en la configuración), aunque el corte sea de una sola."""
+    orden = c.orden_campanas or c.campanas
+    return SERIES[orden.index(nombre) % len(SERIES)] if nombre in orden else TEXTO_3
+
+
 def _ejes_limpios(ax):
     ax.spines[["top", "right", "left"]].set_visible(False)
     ax.grid(axis="y", color=REJILLA, linewidth=0.8)
@@ -37,7 +43,8 @@ def _ejes_limpios(ax):
 
 def _encabezado(fig, c: Corte, subtitulo: str):
     alto = fig.get_figheight()          # posiciones en pulgadas: sirve para cualquier alto
-    fig.text(0.05, 1 - 0.24 / alto, "Oportunidades MDY", fontsize=17, fontweight="bold", va="top")
+    titulo = "Oportunidades MDY" + (f" · {c.titulo}" if c.titulo else "")
+    fig.text(0.05, 1 - 0.24 / alto, titulo, fontsize=17, fontweight="bold", va="top")
     fig.text(0.05, 1 - 0.53 / alto, f"Corte {c.corte:%d/%m/%Y %H:%M} · {subtitulo}",
              fontsize=10, color=TEXTO_2, va="top")
 
@@ -63,8 +70,8 @@ def imagen_resumen(c: Corte, ruta: Path) -> Path:
     _encabezado(fig, c, f"acumulado de {MESES[c.corte.month - 1]}")
 
     # Tarjetas de indicadores
-    nombres = [*c.campanas, "Total"]
-    colores = [*SERIES[:len(c.campanas)], TEXTO_2]
+    nombres = c.filas_kpi
+    colores = [TEXTO_2 if n == "Total" else color_campana(c, n) for n in nombres]
     ancho, sep = (0.90 - 0.02 * (len(nombres) - 1)) / len(nombres), 0.02
     for i, (n, col) in enumerate(zip(nombres, colores)):
         _tarjeta(fig, 0.05 + i * (ancho + sep), 0.77, ancho, 0.145,
@@ -78,7 +85,8 @@ def imagen_resumen(c: Corte, ruta: Path) -> Path:
     ax1 = fig.add_axes([0.08, 0.43, 0.80, 0.27])
     _ejes_limpios(ax1)
     finales = []
-    for n, col in zip(c.campanas, SERIES):
+    for n in c.campanas:
+        col = color_campana(c, n)
         s = d[d["campana"] == n].set_index("dia_registro")["pct"].reindex(dias).astype(float)
         ax1.plot(range(len(dias)), s.values, color=col, linewidth=2, marker="o", markersize=4,
                  markeredgecolor=SUPERFICIE, markeredgewidth=1, label=n)
@@ -112,7 +120,7 @@ def imagen_resumen(c: Corte, ruta: Path) -> Path:
     ax2.set_xticks(list(x), etiquetas, fontsize=7.5)
     ax2.set_xlim(-0.5, len(dias) - 0.5)
     ax2.yaxis.set_major_locator(MaxNLocator(5, integer=True))
-    ax2.set_title("Oportunidades por día (todas las campañas)", loc="left",
+    ax2.set_title("Oportunidades por día" + (f" ({c.titulo})" if c.titulo else " (todas las campañas)"), loc="left",
                   fontsize=11, fontweight="bold", pad=24)
     ax2.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, frameon=False, fontsize=8,
                handlelength=1, handleheight=1)
@@ -162,16 +170,18 @@ def _bloque_ranking(fig, y0: float, titulo: str, color_titulo: str, r, top: int,
 
 
 def imagen_ranking(c: Corte, ruta: Path, top: int = 5, top_motivos: int = 7) -> Path:
-    fig = plt.figure(figsize=(7.2, 9.6), dpi=150)
+    # Medidas en pulgadas: un bloque de ranking por campaña (2.4") y debajo los motivos (3.2")
+    alto = 1.10 + 2.4 * len(c.campanas) + 3.7
+    fig = plt.figure(figsize=(7.2, alto), dpi=150)
     _encabezado(fig, c, "ranking de asesores y motivos")
 
-    alto_bloque = 0.23
-    for i, (n, col) in enumerate(zip(c.campanas, SERIES)):
-        _bloque_ranking(fig, 0.885 - i * (alto_bloque + 0.02), n, col, c.ranking[n], top)
+    for i, n in enumerate(c.campanas):
+        col = color_campana(c, n)
+        _bloque_ranking(fig, 1 - (1.10 + 2.4 * i) / alto, n, col, c.ranking[n], top)
 
     # Motivos de desperdicio
     m = c.motivos.head(top_motivos).iloc[::-1]
-    ax = fig.add_axes([0.42, 0.05, 0.50, 0.24])
+    ax = fig.add_axes([0.42, 0.48 / alto, 0.50, 2.3 / alto])
     ax.barh(range(len(m)), m["cantidad"], color=CRITICO, height=0.65)
     ax.set_yticks(range(len(m)), [_corta(t.title(), 40) for t in m.index], fontsize=7.5)
     for k, (v, p) in enumerate(zip(m["cantidad"], m["pct"])):
@@ -180,7 +190,7 @@ def imagen_ranking(c: Corte, ruta: Path, top: int = 5, top_motivos: int = 7) -> 
     ax.xaxis.set_visible(False)
     ax.tick_params(length=0)
     ax.margins(x=0.25)
-    fig.text(0.05, 0.33, "Motivos de oportunidades desperdiciadas (clase)",
+    fig.text(0.05, 3.17 / alto, "Motivos de oportunidades desperdiciadas (clase)",
              fontsize=11, fontweight="bold")
 
     fig.savefig(ruta)
@@ -195,7 +205,7 @@ def imagen_supervisores(c: Corte, ruta: Path) -> Path | None:
     if s.empty or s["supervisor"].eq(SIN_SUPERVISOR).all():
         return None
     s = s.iloc[::-1].reset_index(drop=True)               # el mejor queda arriba
-    colores = {n: col for n, col in zip(c.campanas, SERIES)}
+    colores = {n: color_campana(c, n) for n in c.campanas}
     alto = max(4.8, 2.2 + 0.42 * len(s))
     fig = plt.figure(figsize=(7.2, alto), dpi=150)
     _encabezado(fig, c, f"aprovechamiento por supervisor · {MESES[c.corte.month - 1]}")
@@ -246,7 +256,7 @@ def imagen_equipos(c: Corte, ruta: Path, top: int = 5) -> Path | None:
     s = c.supervisores
     if s.empty or s["supervisor"].eq(SIN_SUPERVISOR).all():
         return None
-    colores = {n: col for n, col in zip(c.campanas, SERIES)}
+    colores = {n: color_campana(c, n) for n in c.campanas}
     filas = [min(top, len(equipo(c, x))) for x in s["supervisor"]]
     alturas = [CABECERA_BLOQUE + n * FILA_BLOQUE + 0.42 for n in filas]   # pulgadas por bloque
     alto = 1.05 + sum(alturas) + 0.1

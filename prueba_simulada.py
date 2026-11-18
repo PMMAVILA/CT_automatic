@@ -100,6 +100,65 @@ def verificar_supervisores() -> None:
     assert list(mejores["agente"]) == ["B", "D"] and list(peores["agente"]) == ["C", "A"]
 
 
+def verificar_campanas(tmp: Path) -> None:
+    """Destinatarios con campaña: cada uno recibe su versión (todas o una sola campaña)."""
+    excel = generar(tmp, 2026, 11, 18, 14)
+    cfg = yaml.safe_load((tmp / "config.yaml").read_text(encoding="utf-8"))
+    TODAS_N, PREM_N, PRUEBA = "51900000010", "51900000011", "51900000001"
+    cfg["whatsapp"].update(metodo="api", confirmar=True, numero_prueba=PRUEBA,
+                           destinatarios=[TODAS_N, {"destino": PREM_N, "campana": "Clientes Premium"}])
+    config = tmp / "config_campanas.yaml"
+    config.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    enviados: list[dict] = []
+
+    def post(url, **kw):
+        if "json" in kw:
+            enviados.append(kw["json"])
+        r = mock.Mock(ok=True)
+        r.json.return_value = {"id": "M"}
+        return r
+
+    base = ["--config", str(config), "--archivo", str(excel), "--sin-pausa"]
+    with mock.patch("requests.post", post), mock.patch.dict("os.environ", {"WHATSAPP_TOKEN": "x"}), \
+            mock.patch.object(reporte, "interactivo", lambda a: False):
+        reporte.main(base)                                     # prueba: una versión por grupo
+        textos = [m["text"]["body"] for m in enviados if m["type"] == "text"]
+        assert {m["to"] for m in enviados} == {PRUEBA} and len(textos) == 2, textos
+        assert "(todas las campañas)" in textos[0] and "(solo Clientes Premium)" in textos[1]
+        assert sum(m["type"] == "image" for m in enviados) == 8
+        pend = reporte.leer_pendiente()
+        assert pend["grupos"] == {"Todas": [TODAS_N], "Clientes Premium": [PREM_N]}, pend["grupos"]
+
+        enviados.clear()
+        reporte.main(["--config", str(config), "--confirmar"])
+        por = {}
+        for m in enviados:
+            por.setdefault(m["to"], []).append(m)
+        assert set(por) == {TODAS_N, PREM_N}
+        t_todas = next(m["text"]["body"] for m in por[TODAS_N] if m["type"] == "text")
+        t_prem = next(m["text"]["body"] for m in por[PREM_N] if m["type"] == "text")
+        assert "Full Claro Black" in t_todas and "Clientes Premium" in t_todas and "*Total*" in t_todas
+        assert "— Clientes Premium — Corte" in t_prem, t_prem[:80]
+        assert "Full Claro Black" not in t_prem and "*Total*" not in t_prem, "la versión Premium trae otra campaña"
+        assert "ENVÍO DE PRUEBA" not in t_prem
+        assert all(sum(x["type"] == "image" for x in v) == 4 for v in por.values())
+        assert reporte.leer_pendiente() is None
+
+        # Campaña inexistente → error claro
+        cfg["whatsapp"]["destinatarios"] = [{"destino": "51900000012", "campana": "Campaña X"}]
+        config.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        try:
+            reporte.main(base)
+            raise AssertionError("debió rechazar una campaña que no existe")
+        except SystemExit as e:
+            assert "Campaña X" in str(e.code), e.code
+
+    sal = Path(cfg["reporte"]["carpeta_salida"])
+    for camp in ("clientes-premium", "full-claro-black"):
+        assert (sal / camp / "corte.txt").exists() and len(list((sal / camp).glob("corte_*.png"))) == 4, camp
+    assert "Total" not in (sal / "clientes-premium" / "corte.txt").read_text(encoding="utf-8").split("Top")[0]
+
+
 def verificar_lectura_thunderbird(tmp: Path, correo: bytes) -> None:
     """Bandeja mbox grande: se lee desde el final, igual resultado que el lector estándar."""
     import mailbox
@@ -225,20 +284,27 @@ def verificar_interfaz(tmp: Path) -> None:
         assert pedir("/img/salida/..%2Fconfig.yaml")[0] == 404, "no debe servir archivos fuera de las imágenes"
 
         e = _json.loads(pedir("/api/estado")[1])
-        assert e["ultimo"]["texto"] and "corte_resumen.png" in e["ultimo"]["imagenes"]
-        assert e["ultimo"]["imagenes"][0] == "corte_resumen.png", e["ultimo"]["imagenes"]
+        variantes = {v["nombre"]: v for v in e["ultimo"]["variantes"]}
+        assert e["ultimo"]["texto"] and set(variantes) == {"Todas", "Full Claro Black", "Clientes Premium"}
+        assert variantes["Todas"]["imagenes"][0] == "salida/corte_resumen.png", variantes["Todas"]["imagenes"]
+        assert variantes["Clientes Premium"]["imagenes"][0] == "salida/clientes-premium/corte_resumen.png"
         assert pedir("/img/salida/corte_resumen.png")[1][:4] == b"\x89PNG"
+        assert pedir("/img/salida/clientes-premium/corte_resumen.png")[1][:4] == b"\x89PNG"
+        assert pedir("/img/salida/..%2F..%2Fx/corte_resumen.png")[0] == 404
 
         # Guardar configuración: números limpiados y el token va a credenciales.env, no a config
         cred = reporte.BASE / "credenciales.env"
         respaldo = cred.read_bytes() if cred.exists() else None
         try:
-            datos = {"numero_prueba": "+51 900 000 009", "destinatarios": ["51 911", "", "+51922"],
+            datos = {"numero_prueba": "+51 900 000 009",
+                     "destinatarios": ["51 911", "", {"destino": "+51922", "campana": "Clientes Premium"},
+                                       {"destino": "Grupo X", "campana": "Campaña inventada"}],
                      "confirmar": True, "thunderbird_carpeta": "C:\\Users\\x\\INBOX", "token": "tok-de-prueba"}
             assert pedir("/api/config", datos)[0] == 200
             guardado = yaml.safe_load(config.read_text(encoding="utf-8"))
             assert guardado["whatsapp"]["numero_prueba"] == "51900000009"
-            assert guardado["whatsapp"]["destinatarios"] == ["51911", "51922"]
+            assert guardado["whatsapp"]["destinatarios"] == [
+                "51911", {"destino": "51922", "campana": "Clientes Premium"}, "Grupo X"], guardado["whatsapp"]
             assert guardado["correo"]["thunderbird_carpeta"] == "C:/Users/x/INBOX"
             assert "tok-de-prueba" not in config.read_text(encoding="utf-8")
             assert "WHATSAPP_TOKEN=tok-de-prueba" in cred.read_text(encoding="utf-8")
@@ -495,6 +561,7 @@ def main() -> None:
     assert (eq.groupby("supervisor")["puesto"].min() == 1).all()
     assert "customer_id" not in eq.columns
     verificar_supervisores()
+    verificar_campanas(tmp)
     verificar_lectura_thunderbird(tmp, buzon[1])
     verificar_deteccion_thunderbird(tmp, buzon[1])
     verificar_interfaz(tmp)

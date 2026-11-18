@@ -13,7 +13,8 @@ Contenido
   config.ejemplo.yaml      copia de referencia, no se usa
 
 Se crean solos al usarlo:
-  salida\                  Excel descargado, corte.txt, las imágenes y
+  salida\                  Excel descargado, corte.txt, las imágenes (y una subcarpeta
+                           por campaña con su versión) y
                            asesores_por_supervisor.csv (equipo completo de cada supervisor)
   historial.csv            acumulado para comparar contra el mes anterior
   procesados.json          correos ya enviados (para no repetir)
@@ -36,7 +37,10 @@ la uses). Todo se hace desde ahí:
      se abre Edge con un código QR; en tu celular entra a WhatsApp >
      Dispositivos vinculados > Vincular un dispositivo y escanéalo (solo la
      primera vez). Pon tu número de prueba y los destinatarios: números con
-     código de país o el nombre exacto de un grupo. Pulsa "Guardar".
+     código de país o el nombre exacto de un grupo, y en cada uno elige la
+     campaña: "Todas las campañas" (el corte completo) o solo una campaña
+     (por ejemplo, el grupo de supervisores de Premium recibe solo Premium).
+     Pulsa "Guardar".
    La "Lista de verificación" de Inicio te dice qué falta.
 2. Inicio > "Generar sin enviar": arma el corte y lo muestra en la vista
    previa (texto como en WhatsApp y las 4 imágenes). No envía nada.

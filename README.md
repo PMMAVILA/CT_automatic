@@ -30,6 +30,8 @@ Cada push compila el `.exe` en GitHub Actions: **Actions → Build portable Wind
 - **`metodo: web`** (por defecto): tu propio WhatsApp por WhatsApp Web automatizado en Microsoft Edge.
   En la interfaz, *Configuración → Vincular WhatsApp* y escanea el QR una vez. Destinatarios: números o
   nombres exactos de chats/grupos. No necesita token.
+- Cada destinatario recibe **todas las campañas** o **solo una** (`{destino: ..., campana: Clientes Premium}`
+  en `config.yaml`, o el desplegable *Campaña* en la interfaz).
 - **`metodo: api`**: WhatsApp Business Cloud API (necesita `phone_number_id` y `WHATSAPP_TOKEN`).
 
 ### Credenciales (nunca en `config.yaml`)

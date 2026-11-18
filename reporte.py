@@ -43,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.6.3"
+__version__ = "1.7.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -387,6 +387,11 @@ class WhatsApp:
                 self._post({**base, "type": "image", "image": {"id": media_id}})
             print(f"Enviado a {numero}")
 
+    def enviar_lotes(self, lotes) -> None:
+        """lotes = [(texto, corto, imagenes, destinos), ...]: cada grupo recibe su versión."""
+        for texto, corto, imagenes, destinos in lotes:
+            self.enviar(texto, corto, imagenes, destinos)
+
 
 def cliente_whatsapp(cfg: dict):
     """whatsapp.metodo: web (WhatsApp Web automatizado, por defecto) o api (Cloud API de Meta)."""
@@ -394,6 +399,56 @@ def cliente_whatsapp(cfg: dict):
         return WhatsApp(cfg)
     import whatsapp_web
     return whatsapp_web.WhatsAppWeb(cfg, BASE)
+
+
+# ------------------------------------------------------ versiones por campaña
+TODAS = "Todas"          # versión con todas las campañas (la de siempre)
+
+
+def carpeta_variante(nombre: str) -> str:
+    """'Clientes Premium' → 'clientes-premium' (subcarpeta de salida/ y de pendiente/)."""
+    return re.sub(r"[^a-z0-9]+", "-", nombre.lower()).strip("-") or "campana"
+
+
+def destinos_por_variante(cfg: dict) -> dict[str, list[str]]:
+    """Agrupa los destinatarios por la versión que reciben. Cada destinatario es un texto
+    (recibe todas las campañas) o {destino: ..., campana: "Clientes Premium"}."""
+    campanas = list(cfg["excel"]["campanas"])
+    grupos: dict[str, list[str]] = {}
+    for d in cfg["whatsapp"].get("destinatarios") or []:
+        if isinstance(d, dict):
+            destino = str(d.get("destino") or d.get("numero") or "").strip()
+            campana = str(d.get("campana") or TODAS).strip()
+        else:
+            destino, campana = str(d).strip(), TODAS
+        if not destino:
+            continue
+        if campana.lower() in ("", "todas"):
+            campana = TODAS
+        elif campana not in campanas:
+            sys.exit(f"El destinatario {destino} tiene la campaña '{campana}', que no existe. "
+                     f"Usa una de: {', '.join(campanas)} (o Todas).")
+        grupos.setdefault(campana, []).append(destino)
+    return grupos
+
+
+def armar_variante(df, momento, campanas: list[str], historial, carpeta: Path, r: dict,
+                   solo: str | None = None) -> dict:
+    """Texto, resumen e imágenes de una versión del corte (todas las campañas o una sola)."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    corte = op.calcular(df, momento, campanas, historial, solo=solo)
+    top, top_m = r.get("top", 5), r.get("top_motivos", 3)
+    texto = op.armar_texto(corte, top, top_m)
+    imagenes = []
+    if r.get("imagenes", True):
+        imagenes = [graficos.imagen_resumen(corte, carpeta / "corte_resumen.png"),
+                    graficos.imagen_ranking(corte, carpeta / "corte_ranking.png", top)]
+        if sup := graficos.imagen_supervisores(corte, carpeta / "corte_supervisores.png"):
+            imagenes.append(sup)
+        if eq := graficos.imagen_equipos(corte, carpeta / "corte_equipos.png", top):
+            imagenes.append(eq)
+    (carpeta / "corte.txt").write_text(texto, encoding="utf-8")
+    return {"corte": corte, "texto": texto, "corto": op.resumen_corto(corte), "imagenes": imagenes}
 
 
 # ------------------------------------------------- envío de prueba y confirmación
@@ -404,17 +459,33 @@ def leer_pendiente() -> dict | None:
         return None
 
 
-def guardar_pendiente(datos: dict, imagenes: list[Path]) -> None:
-    """Copia el corte (texto e imágenes) a PENDIENTE, para que confirmar envíe
-    exactamente lo que se probó aunque 'salida' cambie después."""
+def _variantes_pendiente(p: dict) -> dict:
+    """Versiones guardadas en el pendiente (formato anterior: una sola, 'Todas')."""
+    if "variantes" in p:
+        return p["variantes"]
+    return {TODAS: {"texto": p["texto"], "corto": p["corto"], "imagenes": p.get("imagenes", [])}}
+
+
+def guardar_pendiente(datos: dict, variantes: dict, grupos: dict[str, list[str]]) -> None:
+    """Copia cada versión del corte (texto e imágenes) a PENDIENTE, para que confirmar envíe
+    exactamente lo que se probó, a quienes se anunció, aunque 'salida' o la config cambien."""
     anterior = leer_pendiente()
     if anterior:
         print(f"Aviso: se reemplaza el corte pendiente sin confirmar ({anterior['asunto'] or anterior['msg_id']}).")
     shutil.rmtree(PENDIENTE, ignore_errors=True)
     PENDIENTE.mkdir(parents=True)
-    for p in imagenes:
-        shutil.copy(p, PENDIENTE / p.name)
-    datos = {**datos, "imagenes": [p.name for p in imagenes], "creado": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}
+    guardadas = {}
+    for nombre, v in variantes.items():
+        carpeta = PENDIENTE / carpeta_variante(nombre) if nombre != TODAS else PENDIENTE
+        carpeta.mkdir(parents=True, exist_ok=True)
+        rel = []
+        for img in v["imagenes"]:
+            shutil.copy(img, carpeta / img.name)
+            rel.append((carpeta / img.name).relative_to(PENDIENTE).as_posix())
+        guardadas[nombre] = {"texto": v["texto"], "corto": v["corto"], "imagenes": rel}
+    datos = {**datos, "variantes": guardadas, "grupos": grupos,
+             "imagenes": guardadas.get(TODAS, next(iter(guardadas.values())))["imagenes"],
+             "creado": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}
     (PENDIENTE / "pendiente.json").write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
@@ -424,34 +495,41 @@ def _cerrar_pendiente(p: dict) -> None:
     shutil.rmtree(PENDIENTE, ignore_errors=True)
 
 
-def texto_de_prueba(texto: str, n_destinatarios: int) -> str:
-    aviso = (f"🧪 *ENVÍO DE PRUEBA* — aún no se envió a nadie más.\n"
+def texto_de_prueba(texto: str, n_destinatarios: int, variante: str = TODAS) -> str:
+    version = "todas las campañas" if variante == TODAS else f"solo {variante}"
+    aviso = (f"🧪 *ENVÍO DE PRUEBA* ({version}) — aún no se envió a nadie más.\n"
              f"Si está bien, confírmalo en la PC (en la interfaz o con CONFIRMAR_ENVIO.bat) y se enviará "
              f"a {n_destinatarios} destinatario(s).\n\n")
     return aviso + texto
 
 
-def enviar_prueba(cfg: dict, texto: str, corto: str, imagenes: list[Path], datos: dict) -> None:
-    w = cfg["whatsapp"]
-    numero = str(w.get("numero_prueba") or "").strip()
+def enviar_prueba(cfg: dict, variantes: dict, grupos: dict[str, list[str]], datos: dict) -> None:
+    numero = str(cfg["whatsapp"].get("numero_prueba") or "").strip()
     if not numero:
         sys.exit("Falta whatsapp.numero_prueba en config.yaml (o pon whatsapp.confirmar: false).")
-    n = len(w["destinatarios"])
-    guardar_pendiente({**datos, "texto": texto, "corto": corto}, imagenes)
-    cliente_whatsapp(cfg).enviar(texto_de_prueba(texto, n), f"PRUEBA · {corto}", imagenes, [numero])
-    print(f"\nEnvío de PRUEBA hecho a {numero}. Revisa el WhatsApp de ese número.")
+    guardar_pendiente(datos, variantes, grupos)
+    lotes = [(texto_de_prueba(variantes[v]["texto"], len(d), v), f"PRUEBA · {variantes[v]['corto']}",
+              variantes[v]["imagenes"], [numero]) for v, d in grupos.items()]
+    cliente_whatsapp(cfg).enviar_lotes(lotes)
+    versiones = ", ".join(grupos)
+    print(f"\nEnvío de PRUEBA hecho a {numero} ({len(lotes)} versión(es): {versiones}). "
+          "Revisa el WhatsApp de ese número.")
 
 
 def confirmar_pendiente(cfg: dict) -> bool:
-    """Envía a los destinatarios el corte que se probó. True si envió algo."""
+    """Envía a cada destinatario la versión del corte que se probó. True si envió algo."""
     p = leer_pendiente()
     if not p:
         print("No hay ningún corte pendiente de confirmar.")
         return False
-    imagenes = [PENDIENTE / x for x in p["imagenes"]]
-    cliente_whatsapp(cfg).enviar(p["texto"], p["corto"], imagenes)
+    variantes = _variantes_pendiente(p)
+    grupos = p.get("grupos") or destinos_por_variante(cfg)
+    lotes = [(variantes[v]["texto"], variantes[v]["corto"], [PENDIENTE / x for x in variantes[v]["imagenes"]], d)
+             for v, d in grupos.items() if v in variantes and d]
+    cliente_whatsapp(cfg).enviar_lotes(lotes)
     _cerrar_pendiente(p)
-    print(f"Confirmado: se envió '{p['asunto'] or p['msg_id']}' a {len(cfg['whatsapp']['destinatarios'])} destinatario(s).")
+    n = sum(len(d) for *_, d in lotes)
+    print(f"Confirmado: se envió '{p['asunto'] or p['msg_id']}' a {n} destinatario(s).")
     return True
 
 
@@ -568,41 +646,42 @@ def main(argv: list[str] | None = None) -> None:
     df = op.cargar_base(excel, e.get("hoja", "BASE"))
     df = op.asignar_campana(df, personal, e["campanas"])
     historial = op.actualizar_historial(df, ruta_local(r.get("historial", "historial.csv")))
-    corte = op.calcular(df, op.hora_de_corte(excel, df, asunto), list(e["campanas"]), historial)
-
-    top, top_m = r.get("top", 5), r.get("top_motivos", 3)
-    texto = op.armar_texto(corte, top, top_m)
-    corto = op.resumen_corto(corte)
-    imagenes = []
-    if r.get("imagenes", True):
-        imagenes = [graficos.imagen_resumen(corte, salida / "corte_resumen.png"),
-                    graficos.imagen_ranking(corte, salida / "corte_ranking.png", top)]
-        if sup := graficos.imagen_supervisores(corte, salida / "corte_supervisores.png"):
-            imagenes.append(sup)
-        if eq := graficos.imagen_equipos(corte, salida / "corte_equipos.png", top):
-            imagenes.append(eq)
-    (salida / "corte.txt").write_text(texto, encoding="utf-8")
+    momento = op.hora_de_corte(excel, df, asunto)
+    campanas = list(e["campanas"])
+    grupos = destinos_por_variante(cfg)
+    # Siempre la versión con todas las campañas (en salida/) y una por campaña (salida/<campaña>/)
+    variantes = {TODAS: armar_variante(df, momento, campanas, historial, salida, r)}
+    for camp in campanas:
+        variantes[camp] = armar_variante(df, momento, campanas, historial,
+                                         salida / carpeta_variante(camp), r, solo=camp)
+    corte, texto = variantes[TODAS]["corte"], variantes[TODAS]["texto"]
     detalle = op.detalle_equipos(corte)
     if not detalle.empty:   # utf-8-sig y ';' para que Excel en español lo abra bien
         detalle.to_csv(salida / "asesores_por_supervisor.csv", index=False, sep=";",
                        decimal=",", encoding="utf-8-sig")
 
     print("\n" + "-" * 50 + "\n" + texto + "\n" + "-" * 50)
-    for p in imagenes:
+    for p in variantes[TODAS]["imagenes"]:
         print(f"Imagen: {p}")
+    print("Versiones por campaña en: " + ", ".join(str(salida / carpeta_variante(c)) for c in campanas))
+    for v, d in grupos.items():
+        print(f"  {v}: {len(d)} destinatario(s)")
 
     if args.prueba:
         print("\nModo prueba: no se envió nada por WhatsApp.")
         return
+    if not grupos:
+        sys.exit("No hay destinatarios configurados (whatsapp.destinatarios).")
 
     registrar = bool(msg_id) and not args.eml        # con --eml/--archivo no se marca procesado
     if not cfg["whatsapp"].get("confirmar", False):
-        cliente_whatsapp(cfg).enviar(texto, corto, imagenes)
+        cliente_whatsapp(cfg).enviar_lotes([(variantes[v]["texto"], variantes[v]["corto"],
+                                             variantes[v]["imagenes"], d) for v, d in grupos.items()])
         if registrar:
             guardar_estado(leer_estado() | {msg_id})
         return
 
-    enviar_prueba(cfg, texto, corto, imagenes,
+    enviar_prueba(cfg, {v: variantes[v] for v in variantes}, grupos,
                   {"msg_id": msg_id or asunto or str(excel), "asunto": asunto, "registrar": registrar,
                    "corte": f"{corte.corte:%Y-%m-%d %H:%M}"})
     if interactivo(args):

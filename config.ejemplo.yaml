@@ -49,8 +49,12 @@ whatsapp:
   metodo: web
   # Destinatarios: números con código de país (sin "+" ni espacios) o, con metodo: web,
   # el nombre exacto de un chat o grupo, por ejemplo "Supervisores MDY".
+  # Solo el número/nombre → recibe el corte con todas las campañas.
+  # Con campana → recibe solo esa campaña (sus indicadores, rankings, supervisores y motivos).
   destinatarios:
     - "51987654321"
+    # - destino: "Supervisores Premium"
+    #   campana: Clientes Premium
   # Solo con metodo: api
   version_api: v23.0
   phone_number_id: "123456789012345" # ID del número emisor (panel de Meta)

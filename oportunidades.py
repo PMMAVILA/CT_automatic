@@ -131,6 +131,13 @@ class Corte:
     # ↑ por supervisor y asesor: supervisor, agente, cumplidas, desperdiciadas, total, pct
     sin_campana: int = 0
     extra: dict = field(default_factory=dict)
+    orden_campanas: list[str] = field(default_factory=list)  # todas las campañas (colores fijos)
+    titulo: str = ""                    # nombre de la campaña si el corte es de una sola
+
+    @property
+    def filas_kpi(self) -> list[str]:
+        """Filas de indicadores: cada campaña + "Total" (o solo la campaña, si es una)."""
+        return list(self.campanas) if len(self.campanas) == 1 else [*self.campanas, "Total"]
 
 
 def _por_campana(df: pd.DataFrame, campanas: list[str]) -> dict[str, Kpi]:
@@ -147,7 +154,14 @@ def _tabla(df: pd.DataFrame, por: str | list[str]) -> pd.DataFrame:
 
 
 def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
-             historial: pd.DataFrame | None = None) -> Corte:
+             historial: pd.DataFrame | None = None, solo: str | None = None) -> Corte:
+    """Indicadores del corte. Con solo='Clientes Premium' se calcula únicamente esa campaña
+    (el resto de la lógica es idéntica; los colores siguen el orden de 'campanas')."""
+    orden = list(campanas)
+    if solo:
+        if solo not in campanas:
+            raise ValueError(f"La campaña '{solo}' no existe (campañas: {', '.join(campanas)}).")
+        campanas = [solo]
     mes_ini = pd.Timestamp(corte).to_period("M").start_time
     datos = df[df["campana"].isin(campanas)]
     mes = datos[(datos["dia_registro"] >= mes_ini) & (datos["dia_registro"] <= pd.Timestamp(corte))]
@@ -184,7 +198,8 @@ def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
         ayer=_por_campana(ayer, campanas), mes_anterior=_por_campana(prev, campanas),
         diario=_tabla(mes, ["dia_registro", "campana"]).reset_index(),
         ranking=ranking, motivos=motivos, submotivos=submotivos, supervisores=supervisores, equipos=equipos,
-        sin_campana=int((df["campana"] == "Otra").sum()),
+        sin_campana=0 if solo else int((df["campana"] == "Otra").sum()),
+        orden_campanas=orden, titulo=solo or "",
     )
 
 
@@ -254,17 +269,18 @@ def delta_pp(actual: float | None, previo: float | None) -> str:
 
 def armar_texto(c: Corte, top: int = 5, top_motivos: int = 3) -> str:
     hora = f"{c.corte:%H:%M}"
-    L = [f"📊 *OPORTUNIDADES MDY — Corte {c.corte:%d/%m} {hora}*", ""]
+    titulo = f" — {c.titulo}" if c.titulo else ""
+    L = [f"📊 *OPORTUNIDADES MDY{titulo} — Corte {c.corte:%d/%m} {hora}*", ""]
 
     L.append(f"*Acumulado {MESES[c.corte.month - 1]}* (al {c.corte:%d/%m} {hora})")
-    for nombre in [*c.campanas, "Total"]:
+    for nombre in c.filas_kpi:
         k, p = c.mes[nombre], c.mes_anterior[nombre]
         vs = delta_pp(k.pct, p.pct)
         L.append(f"• *{nombre}*: {k.total:,} int. | ✅ {k.cumplidas:,} | ❌ {k.desperdiciadas:,}"
                  f" | *{pct(k.pct)}*" + (f"  ({vs} vs mes ant.)" if vs else ""))
 
     L += ["", f"*Hoy {c.corte:%d/%m} hasta las {hora}*"]
-    for nombre in [*c.campanas, "Total"]:
+    for nombre in c.filas_kpi:
         k, a = c.hoy[nombre], c.ayer[nombre]
         vs = delta_pp(k.pct, a.pct)
         L.append(f"• {nombre}: {k.total:,} int. | ✅ {k.cumplidas:,} | *{pct(k.pct)}*"
@@ -304,5 +320,5 @@ def armar_texto(c: Corte, top: int = 5, top_motivos: int = 3) -> str:
 def resumen_corto(c: Corte) -> str:
     """Una línea para la variable {{1}} de una plantilla de WhatsApp."""
     partes = [f"{n}: {pct(c.mes[n].pct)} ({c.mes[n].cumplidas}/{c.mes[n].cumplidas + c.mes[n].desperdiciadas})"
-              for n in [*c.campanas, "Total"]]
-    return f"Corte {c.corte:%d/%m %H:%M} · " + " · ".join(partes)
+              for n in c.filas_kpi]
+    return f"Corte {c.corte:%d/%m %H:%M}{' · ' + c.titulo if c.titulo else ''} · " + " · ".join(partes)

@@ -78,7 +78,12 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px; }
 .giro { width: 14px; height: 14px; border: 2px solid var(--acento-suave); border-top-color: var(--acento); border-radius: 50%; animation: g .8s linear infinite; }
 @keyframes g { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .giro { animation: none; } }
-.pestanas { display: flex; gap: 6px; margin-bottom: 12px; }
+.pestanas { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.pestanas.versiones button.activo { background: var(--acento); border-color: var(--acento); color: #fff; }
+.dest { display: grid; grid-template-columns: minmax(0, 1fr) 210px auto; gap: 8px; margin-bottom: 8px; align-items: center; }
+@media (max-width: 640px) { .dest { grid-template-columns: 1fr auto; } .dest select { grid-column: 1 / 2; } }
+.quitar { border: 1px solid var(--borde); background: var(--tarjeta); border-radius: 8px; width: 36px; height: 36px; cursor: pointer; color: var(--texto-3); }
+.quitar:hover { color: var(--critico); border-color: var(--critico); }
 .pestanas button { border: 1px solid var(--borde); background: var(--tarjeta); border-radius: 99px; padding: 5px 12px; cursor: pointer; font-size: 12.5px; color: var(--texto-2); }
 .pestanas button.activo { background: var(--texto); color: var(--superficie); border-color: var(--texto); }
 .telefono { background: var(--wa-fondo); border-radius: 12px; padding: 14px; max-height: 520px; overflow: auto; }
@@ -199,6 +204,8 @@ textarea { min-height: 70px; resize: vertical; }
             <button data-prev="ultimo" class="activo">Último corte</button>
             <button data-prev="pendiente" id="tab-pend" class="oculto">Pendiente de confirmar</button>
           </div>
+          <div class="pestanas versiones" id="versiones">
+          </div>
           <div id="preview"></div>
         </div>
       </div>
@@ -272,9 +279,10 @@ textarea { min-height: 70px; resize: vertical; }
             <select id="modo" name="modo"><option value="texto">Texto completo e imágenes</option><option value="plantilla">Plantilla aprobada (resumen)</option></select>
             <p class="ayuda">Texto e imágenes solo llegan si el destinatario escribió en las últimas 24 h.</p></div>
         </div>
-        <div class="campo"><label for="destinatarios">Destinatarios</label>
-          <textarea id="destinatarios" name="destinatarios" placeholder="51987654321&#10;Supervisores MDY"></textarea>
-          <p class="ayuda">Uno por línea: un número con código de país, o (con Mi WhatsApp) el nombre exacto de un chat o grupo.</p></div>
+        <div class="campo"><label>Destinatarios</label>
+          <div id="lista-dest"></div>
+          <button type="button" class="btn" id="btn-agregar-dest">+ Agregar destinatario</button>
+          <p class="ayuda">Un número con código de país o (con Mi WhatsApp) el nombre exacto de un chat o grupo. En <b>Campaña</b> eliges qué recibe: <b>Todas</b> (el corte completo) o solo una campaña (sus indicadores, rankings, supervisores y motivos).</p></div>
       </div>
 
       <div class="pie-form">
@@ -315,7 +323,10 @@ function wa(texto) {   // formato de WhatsApp: *negrita* _cursiva_ ~tachado~
   return esc(texto).replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/(^|[\s(])_([^_\n]+)_/g, "$1<i>$2</i>").replace(/~([^~\n]+)~/g, "<s>$1</s>");
 }
 const fecha = s => { const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d)/.exec(s || ""); return m ? `${m[3]}/${m[2]} ${m[4]}` : (s || ""); };
-const img = (carpeta, nombre) => `/img/${carpeta}/${encodeURIComponent(nombre)}?t=${TOKEN}&v=${Date.now()}`;
+const img = ruta => `/img/${ruta.split("/").map(encodeURIComponent).join("/")}?t=${TOKEN}&v=${Date.now()}`;
+const base = ruta => ruta.split("/").pop();
+const nDest = () => estado.config.destinatarios.length;
+let version = "Todas";
 const NOMBRES = { "corte_resumen.png": "Resumen", "corte_ranking.png": "Ranking", "corte_supervisores.png": "Supervisores", "corte_equipos.png": "Asesores por supervisor" };
 
 // ------------------------------------------------------------ navegación
@@ -326,7 +337,7 @@ $$("nav button").forEach(b => b.onclick = () => {
   if (b.dataset.vista === "config") llenarConfig();
 });
 function irA(vista) { $(`nav button[data-vista="${vista}"]`).click(); }
-$$(".pestanas button").forEach(b => b.onclick = () => { vistaPrev = b.dataset.prev; pintarPreview(); });
+$$("[data-prev]").forEach(b => b.onclick = () => { vistaPrev = b.dataset.prev; pintarPreview(); });
 
 // ------------------------------------------------------------ estado
 async function refrescar() {
@@ -348,8 +359,10 @@ async function refrescar() {
   $("#aviso-pendiente").classList.toggle("oculto", !p);
   $("#tab-pend").classList.toggle("oculto", !p);
   if (p) {
-    $("#pend-detalle").textContent = `Corte del ${fecha(p.corte)} · prueba enviada el ${fecha(p.creado)} a ${c.numero_prueba}. Revisa tu WhatsApp y confirma para enviarlo a ${c.destinatarios.length} destinatario(s).`;
-    $("#btn-confirmar").textContent = `Confirmar y enviar a ${c.destinatarios.length}`;
+    const grupos = Object.entries(p.grupos || {}), total = grupos.reduce((a, [, d]) => a + d.length, 0) || nDest();
+    const detalle = grupos.length ? " · " + grupos.map(([v, d]) => `${v === "Todas" ? "todas las campañas" : v}: ${d.length}`).join(", ") : "";
+    $("#pend-detalle").textContent = `Corte del ${fecha(p.corte)} · prueba enviada el ${fecha(p.creado)} a ${c.numero_prueba}. Revisa tu WhatsApp y confirma para enviarlo a ${total} destinatario(s)${detalle}.`;
+    $("#btn-confirmar").textContent = `Confirmar y enviar a ${total}`;
   } else if (vistaPrev === "pendiente") vistaPrev = "ultimo";
   // tarea programada
   const chip = $("#chip-tarea");
@@ -381,20 +394,24 @@ function pintarChecklist() {
 }
 
 function pintarPreview() {
-  $$(".pestanas button").forEach(b => b.classList.toggle("activo", b.dataset.prev === vistaPrev));
-  let texto, imgs, carpeta, sub;
-  if (vistaPrev === "pendiente" && estado.pendiente) {
-    texto = estado.pendiente_texto; imgs = estado.pendiente.imagenes || []; carpeta = "pendiente";
-    sub = "Lo que recibirán los destinatarios al confirmar.";
-  } else {
-    texto = estado.ultimo.texto; imgs = estado.ultimo.imagenes; carpeta = "salida";
-    sub = estado.ultimo.fecha ? `Generado el ${estado.ultimo.fecha}.` : "Todavía no se generó ningún corte.";
-  }
+  $$("[data-prev]").forEach(b => b.classList.toggle("activo", b.dataset.prev === vistaPrev));
+  const pend = vistaPrev === "pendiente" && estado.pendiente;
+  const variantes = (pend ? estado.pendiente.variantes : estado.ultimo.variantes) || [];
+  const sub = pend ? "Lo que recibirán los destinatarios al confirmar (cada uno su versión)."
+    : estado.ultimo.fecha ? `Generado el ${estado.ultimo.fecha}.` : "Todavía no se generó ningún corte.";
   $("#sub-preview").textContent = sub;
-  if (!texto) { $("#preview").innerHTML = `<div class="nada">Aún no hay un corte.<br>Pulsa <b>Generar sin enviar</b> para verlo aquí.</div>`; return; }
-  $("#preview").innerHTML = `<div class="telefono"><div class="burbuja">${wa(texto)}</div></div>
-    <div class="miniaturas">${imgs.map(n => `<div><a href="${img(carpeta, n)}" target="_blank" rel="noopener" title="Abrir en grande"><img src="${img(carpeta, n)}" alt="${esc(NOMBRES[n] || n)}" loading="lazy"></a><span>${esc(NOMBRES[n] || n)}</span></div>`).join("")}</div>
-    ${carpeta === "salida" && estado.ultimo.csv ? `<p class="ayuda" style="margin-top:12px"><a class="enlace" href="/csv?t=${TOKEN}">Descargar asesores por supervisor (CSV para Excel)</a></p>` : ""}`;
+  if (!variantes.some(v => v.nombre === version)) version = variantes.length ? variantes[0].nombre : "Todas";
+  const grupos = pend ? (estado.pendiente.grupos || {}) : null;
+  $("#versiones").innerHTML = variantes.length > 1 ? variantes.map(v => {
+    const n = grupos ? (grupos[v.nombre] || []).length : estado.config.destinatarios.filter(d => d.campana === v.nombre).length;
+    return `<button data-version="${esc(v.nombre)}" class="${v.nombre === version ? "activo" : ""}">${v.nombre === "Todas" ? "Todas las campañas" : esc(v.nombre)}${n ? ` · ${n} dest.` : ""}</button>`;
+  }).join("") : "";
+  $$("[data-version]").forEach(b => b.onclick = () => { version = b.dataset.version; pintarPreview(); });
+  const v = variantes.find(x => x.nombre === version);
+  if (!v || !v.texto) { $("#preview").innerHTML = `<div class="nada">Aún no hay un corte.<br>Pulsa <b>Generar sin enviar</b> para verlo aquí.</div>`; return; }
+  $("#preview").innerHTML = `<div class="telefono"><div class="burbuja">${wa(v.texto)}</div></div>
+    <div class="miniaturas">${v.imagenes.map(r => `<div><a href="${img(r)}" target="_blank" rel="noopener" title="Abrir en grande"><img src="${img(r)}" alt="${esc(NOMBRES[base(r)] || base(r))}" loading="lazy"></a><span>${esc(NOMBRES[base(r)] || base(r))}</span></div>`).join("")}</div>
+    ${!pend && estado.ultimo.csv ? `<p class="ayuda" style="margin-top:12px"><a class="enlace" href="/csv?t=${TOKEN}">Descargar asesores por supervisor (CSV para Excel)</a></p>` : ""}`;
 }
 
 // ------------------------------------------------------------ acciones
@@ -402,7 +419,7 @@ const TITULOS = { ejecutar: "Buscando correo y enviando", generar: "Generando el
   descartar: "Descartando el corte pendiente", reenviar: "Reenviando el último corte", autoprueba: "Probando el programa",
   programar: "Programando la tarea", desprogramar: "Quitando la tarea",
   vincular: "Vinculando WhatsApp Web (escanea el QR en la ventana de Edge)" };
-const CONFIRMAR = { confirmar: () => `¿Enviar el corte a los ${estado.config.destinatarios.length} destinatario(s)?`,
+const CONFIRMAR = { confirmar: () => `¿Enviar el corte a los destinatarios (cada uno su versión)?`,
   descartar: () => "¿Descartar el corte pendiente? No se enviará.", reenviar: () => "¿Volver a procesar y enviar el último corte, aunque ya se haya enviado?" };
 
 async function accion(nombre, extra = {}) {
@@ -443,7 +460,8 @@ function llenarConfig() {
   f.origen.value = c.origen;
   for (const k of ["thunderbird_carpeta", "servidor_imap", "usuario", "personal_archivo", "phone_number_id", "numero_prueba", "modo"]) f[k].value = c[k] ?? "";
   if (c.thunderbird_auto) f.thunderbird_carpeta.value = "auto";
-  f.destinatarios.value = c.destinatarios.join("\n");
+  $("#lista-dest").innerHTML = "";
+  (c.destinatarios.length ? c.destinatarios : [{ destino: "", campana: "Todas" }]).forEach(agregarDest);
   f.confirmar.checked = c.confirmar;
   f.metodo.value = c.metodo; f.visible.checked = c.visible;
   const chip = $("#chip-vinculado");
@@ -456,6 +474,17 @@ function llenarConfig() {
   $("#ayuda-personal").textContent = c.personal_existe ? "✓ Encontrado." : "✕ No se encontró ese archivo.";
   mostrarOrigen(); mostrarMetodo();
 }
+function agregarDest(d = { destino: "", campana: "Todas" }) {
+  const fila = document.createElement("div"); fila.className = "dest";
+  const opciones = ["Todas", ...(estado.config.campanas || [])]
+    .map(c => `<option value="${esc(c)}" ${c === d.campana ? "selected" : ""}>${c === "Todas" ? "Todas las campañas" : esc(c)}</option>`).join("");
+  fila.innerHTML = `<input type="text" name="dest" placeholder="51987654321 o Supervisores MDY" value="${esc(d.destino)}" aria-label="Número o grupo">
+    <select name="campana_dest" aria-label="Campaña que recibe">${opciones}</select>
+    <button type="button" class="quitar" title="Quitar" aria-label="Quitar destinatario">✕</button>`;
+  fila.querySelector(".quitar").onclick = () => fila.remove();
+  $("#lista-dest").appendChild(fila);
+}
+$("#btn-agregar-dest").onclick = () => agregarDest();
 function mostrarMetodo() { const web = $("#form-config").metodo.value !== "api";
   $("#campos-web").classList.toggle("oculto", !web); $("#campos-api").classList.toggle("oculto", web); $("#campo-modo").classList.toggle("oculto", web); }
 $$("input[name=metodo]").forEach(r => r.onchange = mostrarMetodo);
@@ -473,7 +502,9 @@ $("#form-config").onsubmit = async ev => {
   const f = ev.target, datos = Object.fromEntries(new FormData(f));
   datos.confirmar = f.confirmar.checked;
   datos.visible = f.visible.checked;
-  datos.destinatarios = f.destinatarios.value.split("\n").map(s => s.trim()).filter(Boolean);
+  delete datos.dest; delete datos.campana_dest;
+  datos.destinatarios = $$("#lista-dest .dest").map(r => ({ destino: r.querySelector("input").value.trim(),
+    campana: r.querySelector("select").value })).filter(d => d.destino);
   try { await api("/api/config", datos); toast("Configuración guardada"); await refrescar(); llenarConfig(); }
   catch (e) { toast("No se pudo guardar: " + e.message); }
 };

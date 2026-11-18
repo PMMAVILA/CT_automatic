@@ -152,7 +152,8 @@ class App:
                 "personal_existe": bool(personal and personal.exists()),
                 "phone_number_id": str(w.get("phone_number_id", "")),
                 "numero_prueba": str(w.get("numero_prueba", "") or ""),
-                "destinatarios": [str(x) for x in w.get("destinatarios", []) or []],
+                "destinatarios": [_destinatario(x) for x in w.get("destinatarios", []) or []],
+                "campanas": list(e.get("campanas") or {}),
                 "confirmar": bool(w.get("confirmar", False)),
                 "modo": w.get("modo", "texto"),
                 "metodo": "api" if metodo == "api" else "web",
@@ -161,19 +162,35 @@ class App:
                 "token": self._credencial("WHATSAPP_TOKEN"),
                 "password": self._credencial("CORREO_PASSWORD"),
             },
-            "pendiente": pend and {k: pend.get(k) for k in ("asunto", "corte", "creado", "imagenes")},
-            "pendiente_texto": pend.get("texto") if pend else None,
+            "pendiente": pend and {**{k: pend.get(k) for k in ("asunto", "corte", "creado")},
+                                   "grupos": pend.get("grupos") or {},
+                                   "variantes": [{"nombre": n, "texto": v["texto"],
+                                                  "imagenes": [f"pendiente/{x}" for x in v["imagenes"]]}
+                                                 for n, v in reporte._variantes_pendiente(pend).items()]},
             "ultimo": {
                 "texto": corte_txt.read_text(encoding="utf-8") if corte_txt.exists() else None,
                 "fecha": (f"{datetime.fromtimestamp(corte_txt.stat().st_mtime):%d/%m/%Y %H:%M}"
                           if corte_txt.exists() else None),
-                "imagenes": _ordenar(p.name for p in salida.glob("corte_*.png")) if salida.exists() else [],
+                "variantes": self._variantes_salida(salida, list(e.get("campanas") or {})),
                 "csv": (salida / "asesores_por_supervisor.csv").exists() if salida.exists() else False,
             },
             "enviados": len(reporte.leer_estado()),
             "tarea": self.tarea_programada(),
             "trabajo": self.trabajo.estado(len(self.trabajo.lineas)),
         }
+
+    @staticmethod
+    def _variantes_salida(salida: Path, campanas: list[str]) -> list[dict]:
+        """Versiones del último corte generado: todas las campañas (salida/) y una por campaña."""
+        res = []
+        for nombre, carpeta in [(reporte.TODAS, salida)] + [(c, salida / reporte.carpeta_variante(c)) for c in campanas]:
+            txt = carpeta / "corte.txt"
+            if not txt.exists():
+                continue
+            rel = "" if carpeta == salida else carpeta.name + "/"
+            res.append({"nombre": nombre, "texto": txt.read_text(encoding="utf-8"),
+                        "imagenes": [f"salida/{rel}{n}" for n in _ordenar(x.name for x in carpeta.glob("corte_*.png"))]})
+        return res
 
     def guardar_config(self, datos: dict) -> None:
         """Guarda los campos de la página en config.yaml y las claves en credenciales.env."""
@@ -197,7 +214,15 @@ class App:
         if "destinatarios" in datos:
             nums = datos["destinatarios"]
             nums = nums if isinstance(nums, list) else str(nums).splitlines()
-            w["destinatarios"] = [d for d in (limpiar_destino(n) for n in nums) if d]
+            lista = []
+            for n in nums:
+                d = _destinatario(n)
+                destino = limpiar_destino(d["destino"])
+                if not destino:
+                    continue
+                campana = d["campana"] if d["campana"] in (e.get("campanas") or {}) else reporte.TODAS
+                lista.append(destino if campana == reporte.TODAS else {"destino": destino, "campana": campana})
+            w["destinatarios"] = lista
         if "metodo" in datos:
             w["metodo"] = "api" if datos["metodo"] == "api" else "web"
         if "visible" in datos:
@@ -274,6 +299,14 @@ class App:
             reporte.ESTADO, reporte.PENDIENTE = guardado
             with t.lock:
                 t.en_curso, t.ok, t.fin = False, ok, f"{datetime.now():%H:%M:%S}"
+
+
+def _destinatario(x) -> dict:
+    """'51987…' o {destino, campana} → {destino, campana} (campana 'Todas' si no tiene)."""
+    if isinstance(x, dict):
+        return {"destino": str(x.get("destino") or x.get("numero") or "").strip(),
+                "campana": str(x.get("campana") or reporte.TODAS).strip() or reporte.TODAS}
+    return {"destino": str(x).strip(), "campana": reporte.TODAS}
 
 
 def guardar_credencial(ruta: Path, clave: str, valor: str) -> None:
@@ -353,10 +386,10 @@ def _manejador(app: App):
                 return self._json({"lineas": lineas})
             if u.path == "/api/latido":
                 return self._json({"ok": True})
-            m = re.fullmatch(r"/img/(salida|pendiente)/(.+)", u.path)
-            if m and _PNG.match(m[2]):
+            m = re.fullmatch(r"/img/(salida|pendiente)/(?:([a-z0-9-]+)/)?([^/]+)", u.path)
+            if m and _PNG.match(m[3]):
                 carpeta = app.salida(app.config()) if m[1] == "salida" else reporte.PENDIENTE
-                ruta = carpeta / m[2]
+                ruta = (carpeta / m[2] if m[2] else carpeta) / m[3]
                 if ruta.is_file():
                     return self._enviar(200, ruta.read_bytes(), "image/png")
             if u.path == "/csv":

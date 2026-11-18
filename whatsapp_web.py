@@ -358,10 +358,17 @@ class WhatsAppWeb:
 
     def enviar(self, texto: str, corto: str, imagenes: list[Path], numeros: list[str] | None = None) -> None:
         """Envía el texto y las imágenes a cada destino (número o nombre de chat/grupo)."""
+        destinos = self.cfg_w.get("destinatarios", []) if numeros is None else numeros
+        destinos = [d if isinstance(d, str) else str(d.get("destino", "")) for d in destinos]
+        self.enviar_lotes([(texto, corto, imagenes, destinos)])
+
+    def enviar_lotes(self, lotes) -> None:
+        """lotes = [(texto, corto, imagenes, destinos), ...]: cada grupo de destinos recibe su
+        versión del corte (p. ej. todas las campañas o solo una), en una sola sesión de WhatsApp Web."""
         from playwright.sync_api import sync_playwright
-        destinos = [limpiar_destino(d) for d in (self.cfg_w.get("destinatarios", []) if numeros is None else numeros)]
-        destinos = [d for d in destinos if d]
-        if not destinos:
+        trabajos = [(texto, imagenes, limpiar_destino(d)) for texto, _corto, imagenes, destinos in lotes
+                    for d in destinos if limpiar_destino(d)]
+        if not trabajos:
             raise ErrorWhatsAppWeb("No hay destinatarios configurados.")
         enviados, fallas = [], []
         with sync_playwright() as p:
@@ -371,7 +378,7 @@ class WhatsAppWeb:
                 self._version_navegador(pagina)
                 self._esperar_sesion(pagina, self.visible, self.espera_qr)
                 self._marcar_vinculado()
-                for destino in destinos:
+                for texto, imagenes, destino in trabajos:
                     try:
                         self._abrir_chat(pagina, destino)
                         self._enviar_texto(pagina, texto)
@@ -388,5 +395,5 @@ class WhatsAppWeb:
             finally:
                 contexto.close()
         if fallas:
-            raise ErrorWhatsAppWeb(f"Enviado a {len(enviados)} de {len(destinos)}. Fallaron:\n  "
+            raise ErrorWhatsAppWeb(f"Enviado a {len(enviados)} de {len(trabajos)}. Fallaron:\n  "
                                    + "\n  ".join(fallas))

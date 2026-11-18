@@ -102,6 +102,14 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
   límite de 4096 caracteres). El equipo completo queda en `salida/asesores_por_supervisor.csv`
   (`;` y coma decimal, para Excel en español); no se envía. Un asesor con dos códigos en
   campañas distintas aparece en el equipo de cada supervisor: es correcto.
+- **Versiones por campaña**: además del corte con todas las campañas (`salida/`), siempre se arma uno
+  por campaña (`salida/<campaña>/`, `reporte.carpeta_variante()`) con `op.calcular(..., solo=campaña)`:
+  mismos cálculos filtrados, sin fila "Total" (`Corte.filas_kpi`), título con la campaña y su color
+  fijo (`graficos.color_campana()`, según el orden de `excel.campanas`). Cada destinatario es un texto
+  (recibe "Todas") o `{destino, campana}`; `destinos_por_variante()` los agrupa y valida la campaña.
+  Prueba: una versión por grupo al número de prueba. Pendiente guarda `variantes` y `grupos`
+  (a quién va cada versión) y confirmar envía eso. Los clientes tienen `enviar_lotes()`
+  (WhatsApp Web: una sola sesión de Edge para todos los lotes).
 - **Motivos de desperdicio**: conteo de `clase` sobre las desperdiciadas del mes (también `subclase`).
 - **Nombres** (asesores y supervisores) se muestran con `nombre_legible()` (`APELLIDO,NOMBRE` → `Apellido, Nombre`, en Title Case).
 - **No repetir envíos**: el `Message-ID` del correo enviado se guarda en `procesados.json`. Si el
@@ -247,8 +255,6 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 
 ## 10. Pendientes / ideas
 
-- [ ] Destinatarios por campaña (cada supervisor recibe solo su campaña) → `whatsapp.destinatarios`
-      como lista de `{numero, campanas}`.
 - [ ] Probar WhatsApp Web con la cuenta real y ajustar `SELECTORES` si hace falta.
 - [ ] Plantilla de WhatsApp aprobada y probada con la cuenta real (`modo: plantilla`, solo API).
 - [ ] Horario de envío (no enviar fuera de un rango, ej. 08:00–23:00).
@@ -256,3 +262,4 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 - [ ] Alertas: avisar si un corte esperado no llegó en X minutos.
 - [ ] Firma digital del `.exe` (certificado de firma de código) para evitar el aviso de SmartScreen.
 - [x] Interfaz local en el navegador (vista previa, configuración, envío y confirmación).
+- [x] Destinatarios por campaña (`{destino, campana}`), con su versión del corte.
