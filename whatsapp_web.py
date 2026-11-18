@@ -300,11 +300,14 @@ class WhatsAppWeb:
             return "cerrada"
         return "cargando"
 
-    def _esperar_sesion(self, pagina, visible: bool, espera_qr: int) -> None:
+    def _url_chat(self, destino: str) -> str:
+        return f"{self.url}/send?phone={limpiar_destino(destino)}"
+
+    def _esperar_sesion(self, pagina, visible: bool, espera_qr: int, url: str | None = None) -> None:
         """Abre WhatsApp Web y espera la lista de chats; si pide QR, espera a que lo escaneen.
         Se consulta el estado cada segundo (no un solo wait_for_selector) para aguantar las
         recargas que WhatsApp Web hace sola, sobre todo la primera vez."""
-        pagina.goto(self.url, wait_until="domcontentloaded", timeout=60_000)
+        pagina.goto(url or self.url, wait_until="domcontentloaded", timeout=60_000)
         limite_carga = time.time() + 90
         anterior, listo_seguidos, avisado = None, 0, False
         limite_qr = None
@@ -376,12 +379,16 @@ class WhatsAppWeb:
         except Exception:
             pass
 
-    def _abrir_chat(self, pagina, destino: str) -> None:
+    def _abrir_chat(self, pagina, destino: str, ya_cargado: bool = False) -> None:
+        """Abre el chat. Por número se navega a /send?phone= (la única forma segura de abrir un chat
+        con alguien que no está en tus contactos: el buscador también encuentra mensajes y grupos
+        que contienen el número). Con ya_cargado=True la página ya está en esa dirección (fue la
+        primera carga, que además comprobó la sesión), así no se recarga dos veces."""
         caja = self.sel["mensaje"]
         if es_numero(destino):
-            pagina.goto(f"{self.url}/send?phone={limpiar_destino(destino)}", wait_until="domcontentloaded",
-                        timeout=60_000)
-            self._activar(pagina)
+            if not ya_cargado:
+                pagina.goto(self._url_chat(destino), wait_until="domcontentloaded", timeout=60_000)
+                self._activar(pagina)
             # Mientras abre el chat, WhatsApp muestra un cartel "Iniciando chat… Cancelar": NO es un
             # error. Solo cuenta como error un aviso distinto que siga ahí 3 s (p. ej. número no válido).
             fin, aviso_desde = time.time() + 90, None
@@ -544,13 +551,16 @@ class WhatsAppWeb:
             try:
                 pagina = self._pagina(contexto)
                 self._version_navegador(pagina)
-                self._esperar_sesion(pagina, self.visible, self.espera_qr)
+                # Si el primer destino es un número, se entra directo a su chat (una sola carga)
+                primero = trabajos[0][2]
+                url_inicial = self._url_chat(primero) if es_numero(primero) else None
+                self._esperar_sesion(pagina, self.visible, self.espera_qr, url_inicial)
                 self._marcar_vinculado()
-                for texto, imagenes, destino in trabajos:
+                for i, (texto, imagenes, destino) in enumerate(trabajos):
                     try:
                         t0 = time.time()
                         paso = lambda m: print(f"  {destino}: {m} ({time.time() - t0:.0f} s)", flush=True)
-                        self._abrir_chat(pagina, destino)
+                        self._abrir_chat(pagina, destino, ya_cargado=(i == 0 and url_inicial is not None))
                         antes = self._relojes(pagina)
                         paso("chat abierto" + (f", {antes} mensaje(s) viejos pendientes" if antes else ""))
                         self._enviar_texto(pagina, texto)

@@ -217,6 +217,10 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   Tras cada sesión correcta se escribe `whatsapp_sesion/vinculado.txt` (lo muestra la interfaz).
 - Al abrir `/send?phone=` WhatsApp muestra un cartel "Iniciando chat… Cancelar" (`CARGANDO`): no es
   un error; solo lo es un aviso distinto que siga 3 s (p. ej. número no válido).
+- **Una carga menos**: si el primer destino es un número se entra directo a su `/send?phone=` y ahí
+  mismo se comprueba la sesión (no se carga WhatsApp Web vacío antes). Los números siguientes sí
+  recargan (`/send?phone=` es lo único seguro para números fuera de contactos: el buscador también
+  encuentra mensajes/grupos con ese número). Los grupos se abren con el buscador, sin recargar.
 - Destinos: número (solo dígitos, abre `/send?phone=`) o **nombre exacto de chat/grupo** (buscador).
   `limpiar_destino()` decide cuál es cuál.
 - Texto e imágenes se **pegan** con un evento `paste` sintético (respeta saltos de línea y emojis);

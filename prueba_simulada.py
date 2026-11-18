@@ -437,10 +437,13 @@ def verificar_whatsapp_web(tmp: Path) -> None:
     import whatsapp_web
 
     registro: list[dict] = []
+    cargas: list[str] = []                          # cada carga completa de WhatsApp Web
 
     class Falso(BaseHTTPRequestHandler):
         def log_message(self, *a): pass
         def do_GET(self):
+            if not self.path.startswith("/favicon"):
+                cargas.append(self.path)
             cuerpo = WHATSAPP_FALSO.encode()
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(cuerpo))); self.end_headers(); self.wfile.write(cuerpo)
@@ -473,7 +476,10 @@ def verificar_whatsapp_web(tmp: Path) -> None:
         wa.vincular()                               # muestra el QR y lo "escanean"
         assert wa.vinculado(), "no quedó marcado como vinculado"
 
+        cargas.clear()
         wa.enviar(texto, "", imagenes)
+        # número primero → se entra directo a su chat; el grupo se abre con el buscador, sin recargar
+        assert cargas == ["/send?phone=51911111111"], f"cargó WhatsApp Web de más: {cargas}"
         por_chat = {}
         for r in registro:
             por_chat.setdefault(r["chat"], []).append(r)
