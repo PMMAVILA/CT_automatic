@@ -46,6 +46,9 @@ SELECTORES = {
     "pendiente": '#main span[data-icon="msg-time"], #main span[data-icon="msg-time-light"]',
     # aviso de "número no válido" al abrir /send?phone=
     "aviso": 'div[role="dialog"], [data-animate-modal-popup="true"]',
+    # botón Enviar (avión): el del chat está en el footer; el de la vista previa de imágenes, fuera
+    "enviar": ('span[data-icon="send"], span[data-icon="wds-ic-send-filled"], button[aria-label="Enviar"], '
+               'div[role="button"][aria-label="Enviar"], button[aria-label="Send"], div[role="button"][aria-label="Send"]'),
 }
 
 
@@ -81,7 +84,9 @@ class WhatsAppWeb:
     # --------------------------------------------------------------- navegador
     def _abrir(self, p, visible: bool):
         opciones = dict(user_data_dir=str(self.perfil), headless=not visible, locale="es-ES",
-                        viewport={"width": 1280, "height": 860}, args=["--disable-notifications", "--no-first-run", "--no-default-browser-check"])
+                        viewport={"width": 1280, "height": 860}, args=["--disable-notifications", "--no-first-run", "--no-default-browser-check",
+                              "--start-maximized", "--disable-background-timer-throttling",
+                              "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"])
         if not visible:
             opciones["user_agent"] = AGENTE
         self.perfil.mkdir(parents=True, exist_ok=True)
@@ -102,7 +107,33 @@ class WhatsAppWeb:
     def _pagina(self, contexto):
         pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
         pagina.set_default_timeout(30_000)
+        self._activar(pagina)
         return pagina
+
+    def _activar(self, pagina) -> None:
+        """Edge puede abrir minimizado (hereda el estado de la consola). Minimizado, la página
+        'duerme': WhatsApp Web no dibuja la vista previa ni procesa el Enter. Se restaura la
+        ventana, se trae al frente y se emula el foco (funciona aunque otra ventana tape a Edge)."""
+        try:
+            self._cdp = pagina.context.new_cdp_session(pagina)
+            try:
+                ventana = self._cdp.send("Browser.getWindowForTarget")["windowId"]
+                self._cdp.send("Browser.setWindowBounds", {"windowId": ventana, "bounds": {"windowState": "normal"}})
+                self._cdp.send("Browser.setWindowBounds", {"windowId": ventana, "bounds": {"windowState": "maximized"}})
+            except Exception:
+                pass                                  # sin ventana (modo oculto)
+            for metodo, params in (("Emulation.setFocusEmulationEnabled", {"enabled": True}),
+                                   ("Page.setWebLifecycleState", {"state": "active"})):
+                try:
+                    self._cdp.send(metodo, params)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            pagina.bring_to_front()
+        except Exception:
+            pass
 
     # Helpers que trabajan con JavaScript simple dentro de la página, SIN los chequeos de
     # visibilidad de Playwright (locator.click/wait_for usan element.checkVisibility, que no existe
@@ -134,10 +165,39 @@ class WhatsAppWeb:
             if (!e) return false;
             if (e.scrollIntoView) e.scrollIntoView({ block: "center" });
             if (e.focus) e.focus();
-            for (const t of ["mousedown", "mouseup", "click"])
-                e.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
+            const op = { bubbles: true, cancelable: true, view: window, button: 0 };
+            if (window.PointerEvent) e.dispatchEvent(new PointerEvent("pointerdown", op));
+            e.dispatchEvent(new MouseEvent("mousedown", op));
+            if (window.PointerEvent) e.dispatchEvent(new PointerEvent("pointerup", op));
+            e.dispatchEvent(new MouseEvent("mouseup", op));
+            e.dispatchEvent(new MouseEvent("click", op));
             return true;
         }""", sel, False))
+
+    def _boton_enviar_vista(self, pagina, clic: bool = False) -> bool:
+        """¿Hay un botón Enviar FUERA del footer del chat (= vista previa de imágenes)? Con clic=True lo pulsa."""
+        return bool(self._js(pagina, """([sel, clic]) => {
+            const e = [...document.querySelectorAll(sel)].find(x => !x.closest("#main footer"));
+            if (!e) return false;
+            if (clic) {
+                const b = e.closest('button, [role="button"]') || e;
+                const op = { bubbles: true, cancelable: true, view: window, button: 0 };
+                for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+                    b.dispatchEvent(t.startsWith("pointer") && window.PointerEvent ? new PointerEvent(t, op) : new MouseEvent(t, op));
+            }
+            return true;
+        }""", [self.sel["enviar"], clic], False))
+
+    def _hay_vista(self, pagina) -> bool:
+        return self._hay(pagina, self.sel["vista_previa"]) or self._boton_enviar_vista(pagina)
+
+    def _esperar_que(self, condicion, segundos: float) -> bool:
+        fin = time.time() + segundos
+        while time.time() < fin:
+            if condicion():
+                return True
+            time.sleep(0.3)
+        return False
 
     def _enfocar(self, pagina, sel: str) -> bool:
         return bool(self._js(pagina, "s => { const e = document.querySelector(s); if (!e) return false; "
@@ -258,6 +318,7 @@ class WhatsAppWeb:
         if es_numero(destino):
             pagina.goto(f"{self.url}/send?phone={limpiar_destino(destino)}", wait_until="domcontentloaded",
                         timeout=60_000)
+            self._activar(pagina)
             if not self._esperar(pagina, f"{caja}, {self.sel['aviso']}", 90):
                 raise ErrorWhatsAppWeb("No se abrió el chat (WhatsApp Web no terminó de cargar).")
             if not self._hay(pagina, caja):
@@ -330,26 +391,37 @@ class WhatsAppWeb:
                     pagina.keyboard.insert_text(linea)
         self._enfocar(pagina, caja)
         pagina.keyboard.press("Enter")
+        vacia = lambda: not self._texto(pagina, caja).strip()
+        if not self._esperar_que(vacia, 3):            # el Enter no lo envió: botón Enviar del chat
+            self._clic(pagina, ", ".join(f"#main footer {x.strip()}" for x in self.sel["enviar"].split(",")))
+            if not self._esperar_que(vacia, 8):
+                raise ErrorWhatsAppWeb("El texto quedó escrito pero WhatsApp no lo envió.")
 
     def _enviar_imagenes(self, pagina, imagenes: list[Path]) -> None:
         if not imagenes:
             return
         vista = self.sel["vista_previa"]
         # 1) botón Adjuntar → input de "Fotos y videos"; 2) si no, pegarlas en la caja del mensaje
+        hay_vista = lambda: self._hay_vista(pagina)
         puestas = (self._clic(pagina, self.sel["adjuntar"]) and self._esperar(pagina, self.sel["input_imagen"], 8)
                    and self._poner_archivos(pagina, self.sel["input_imagen"], imagenes)
-                   and self._esperar(pagina, vista, 15))
+                   and self._esperar_que(hay_vista, 20))
         if not puestas:
+            print("  Adjuntar no abrió la vista previa; pruebo pegando las imágenes.", flush=True)
             pagina.keyboard.press("Escape")
+            self._activar(pagina)
             self._pegar(pagina, self.sel["mensaje"], archivos=imagenes)
-            if not self._esperar(pagina, vista, 30):
+            if not self._esperar_que(hay_vista, 30):
                 raise ErrorWhatsAppWeb("No apareció la vista previa de las imágenes.")
-        time.sleep(1.0)                                # que terminen de cargar las miniaturas
-        self._clic(pagina, vista)
-        self._enfocar(pagina, vista)
-        pagina.keyboard.press("Enter")
-        if not self._esperar(pagina, vista, 60, desaparecer=True):
-            raise ErrorWhatsAppWeb("Las imágenes no se terminaron de enviar.")
+        time.sleep(1.5)                                # que terminen de cargar las miniaturas
+        if self._hay(pagina, vista):
+            self._clic(pagina, vista)
+            self._enfocar(pagina, vista)
+            pagina.keyboard.press("Enter")
+        if not self._esperar_que(lambda: not hay_vista(), 4):   # el Enter no lo envió: botón Enviar
+            self._boton_enviar_vista(pagina, clic=True)
+        if not self._esperar_que(lambda: not hay_vista(), 60):
+            raise ErrorWhatsAppWeb("Las imágenes quedaron en la vista previa sin enviarse.")
 
     def _esperar_envio(self, pagina, limite: int = 120) -> None:
         time.sleep(1.0)

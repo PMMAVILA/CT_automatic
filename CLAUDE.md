@@ -224,6 +224,13 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   Playwright con chequeo de visibilidad (`locator.click/wait_for/inner_text`, `wait_for_selector`…):
   usan `element.checkVisibility`, que esos navegadores no tienen. Usar los helpers `_hay`, `_esperar`,
   `_clic`, `_enfocar`, `_texto` (JavaScript simple vía `evaluate`). `prueba_simulada.py` lo verifica.
+- **Ventana minimizada / en segundo plano**: Edge puede abrir minimizado (hereda el estado de la consola)
+  y entonces la página "duerme" (no dibuja la vista previa, ignora el Enter). `_activar()` restaura y
+  maximiza la ventana por CDP (`Browser.setWindowBounds`), la trae al frente y emula el foco
+  (`Emulation.setFocusEmulationEnabled`); se llama al abrir y tras cada navegación.
+- **Verificar cada envío**: tras el Enter, la caja del chat debe quedar vacía y la vista previa de
+  imágenes debe cerrarse; si no, se pulsa el botón Enviar (`SELECTORES["enviar"]`; el de la vista
+  previa es el que está fuera de `#main footer`). La copia falsa obliga a usar esos botones.
 - Un destino que falla no frena a los demás; al final se lanza `ErrorWhatsAppWeb` con el resumen
   y queda captura en `whatsapp_error.png`.
 - Los selectores están en `SELECTORES` y se pueden sobrescribir en `whatsapp_web.selectores`

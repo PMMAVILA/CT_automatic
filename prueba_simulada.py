@@ -363,7 +363,9 @@ function render() {
 function abrir(chat) {
   const p = document.getElementById("principal");
   p.innerHTML = `<div id="main"><div id="msgs"></div><footer><span data-icon="plus-rounded" aria-label="Adjuntar"></span>
-    <div contenteditable="true" data-tab="10" id="caja"></div></footer></div>`;
+    <div contenteditable="true" data-tab="10" id="caja"></div><button aria-label="Enviar" id="enviar-texto"><span data-icon="send"></span></button></footer></div>`;
+  const enviarTexto = () => { registrar({chat, tipo: "texto", texto: caja.innerText}); caja.innerText = ""; pendiente(); };
+  document.getElementById("enviar-texto").onclick = enviarTexto;
   const caja = document.getElementById("caja");
   caja.addEventListener("paste", e => {
     e.preventDefault();
@@ -372,8 +374,8 @@ function abrir(chat) {
     caja.innerText = e.clipboardData.getData("text/plain");
   });
   caja.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); registrar({chat, tipo: "texto", texto: caja.innerText});
-      caja.innerText = ""; pendiente(); }
+    // en los grupos el Enter no envía (como cuando WhatsApp ignora la tecla): hay que usar el botón
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!CHATS.includes(chat)) enviarTexto(); }
   });
   document.querySelector('[aria-label="Adjuntar"]').onclick = () => {
     const i = document.createElement("input"); i.type = "file"; i.multiple = true; i.accept = "image/*,video/mp4";
@@ -381,12 +383,12 @@ function abrir(chat) {
     document.body.appendChild(i);
   };
 }
-function vista(chat, n) {
-  const d = document.createElement("div"); d.setAttribute("role", "dialog");
-  d.innerHTML = '<div contenteditable="true" aria-label="Añade un comentario"></div>';
+function vista(chat, n) {                     // vista previa SIN caja de comentario: solo el botón Enviar
+  const d = document.createElement("div"); d.className = "vista-medios";
+  d.innerHTML = '<div role="button" aria-label="Enviar"><span data-icon="wds-ic-send-filled"></span></div>';
   document.body.appendChild(d);
-  d.querySelector("[contenteditable]").addEventListener("keydown", e => {
-    if (e.key === "Enter") { e.preventDefault(); registrar({chat, tipo: "imagenes", n}); d.remove(); pendiente(); }
+  d.querySelector('[role="button"]').addEventListener("click", () => {
+    registrar({chat, tipo: "imagenes", n}); d.remove(); pendiente();
   });
 }
 function pendiente() {                         // relojito que desaparece al "enviarse"
