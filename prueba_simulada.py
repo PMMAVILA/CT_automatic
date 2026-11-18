@@ -240,4 +240,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # La consola de Windows (cp1252) no puede imprimir los emojis del corte
+    for flujo in (sys.stdout, sys.stderr):
+        if hasattr(flujo, "reconfigure"):
+            flujo.reconfigure(encoding="utf-8", errors="replace")
     main()
