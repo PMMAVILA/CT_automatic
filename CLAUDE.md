@@ -219,7 +219,9 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   `limpiar_destino()` decide cuál es cuál.
 - Texto e imágenes se **pegan** con un evento `paste` sintético (respeta saltos de línea y emojis);
   si el texto no entra, se teclea con Shift+Enter. Imágenes: botón Adjuntar → input de fotos, o
-  pegadas. Se envía con Enter y se espera a que no quede el relojito `msg-time`.
+  pegadas. Se envía con Enter y se espera a que salgan los mensajes nuevos: se cuentan los relojitos
+  `msg-time` que ya había en el chat (mensajes viejos trabados) y se espera a no tener más que esos;
+  si tarda >90 s solo se avisa. Cada paso por destino queda en el registro con su tiempo.
 - **Compatibilidad con Edge/Chrome viejos (< 105, comunes en PCs corporativas)**: NO usar acciones de
   Playwright con chequeo de visibilidad (`locator.click/wait_for/inner_text`, `wait_for_selector`…):
   usan `element.checkVisibility`, que esos navegadores no tienen. Usar los helpers `_hay`, `_esperar`,

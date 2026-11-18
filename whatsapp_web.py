@@ -494,10 +494,18 @@ class WhatsAppWeb:
         if not self._esperar_que(lambda: not hay_vista(), 60):
             raise ErrorWhatsAppWeb("Las imágenes quedaron en la vista previa sin enviarse.")
 
-    def _esperar_envio(self, pagina, limite: int = 120) -> None:
+    def _relojes(self, pagina) -> int:
+        """Cantidad de mensajes con el relojito de 'pendiente' en el chat abierto."""
+        return int(self._js(pagina, "s => document.querySelectorAll(s).length", self.sel["pendiente"], 0) or 0)
+
+    def _esperar_envio(self, pagina, antes: int = 0, limite: int = 90) -> None:
+        """Espera a que salgan los mensajes RECIÉN enviados: puede haber mensajes viejos del chat
+        trabados con el relojito para siempre, así que se compara con los que había 'antes'.
+        Si tarda demasiado solo avisa: WhatsApp los manda igual cuando vuelve la conexión."""
         time.sleep(1.0)
-        if not self._esperar(pagina, self.sel["pendiente"], limite, desaparecer=True):
-            raise ErrorWhatsAppWeb("Los mensajes siguen pendientes (¿sin internet en el celular?).")
+        if not self._esperar_que(lambda: self._relojes(pagina) <= antes, limite):
+            print(f"  Aviso: después de {limite} s WhatsApp todavía muestra el mensaje como pendiente "
+                  "(¿el celular sin internet?). Sigo con el siguiente.", flush=True)
 
     def enviar(self, texto: str, corto: str, imagenes: list[Path], numeros: list[str] | None = None) -> None:
         """Envía el texto y las imágenes a cada destino (número o nombre de chat/grupo)."""
@@ -523,11 +531,17 @@ class WhatsAppWeb:
                 self._marcar_vinculado()
                 for texto, imagenes, destino in trabajos:
                     try:
+                        t0 = time.time()
+                        paso = lambda m: print(f"  {destino}: {m} ({time.time() - t0:.0f} s)", flush=True)
                         self._abrir_chat(pagina, destino)
+                        antes = self._relojes(pagina)
+                        paso("chat abierto" + (f", {antes} mensaje(s) viejos pendientes" if antes else ""))
                         self._enviar_texto(pagina, texto)
-                        self._esperar_envio(pagina)
+                        self._esperar_envio(pagina, antes)
+                        paso("texto enviado")
                         self._enviar_imagenes(pagina, imagenes)
-                        self._esperar_envio(pagina)
+                        self._esperar_envio(pagina, antes)
+                        paso(f"{len(imagenes)} imagen(es) enviadas")
                         enviados.append(destino)
                         print(f"Enviado a {destino}")
                     except Exception as e:

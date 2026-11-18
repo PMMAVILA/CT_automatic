@@ -364,6 +364,9 @@ function abrir(chat) {
   const p = document.getElementById("principal");
   p.innerHTML = `<div id="main"><div id="msgs"></div><footer><span data-icon="plus-rounded" aria-label="Adjuntar"></span>
     <div contenteditable="true" data-tab="10" id="caja"></div><button aria-label="Enviar" id="enviar-texto"><span data-icon="send"></span></button></footer></div>`;
+  // en los grupos hay un mensaje viejo trabado con el relojito para siempre (como en el WhatsApp real)
+  if (CHATS.includes(chat)) { const v = document.createElement("span"); v.setAttribute("data-icon", "msg-time");
+    document.getElementById("msgs").appendChild(v); }
   const enviarTexto = () => { registrar({chat, tipo: "texto", texto: caja.innerText}); caja.innerText = ""; pendiente(); };
   document.getElementById("enviar-texto").onclick = enviarTexto;
   const caja = document.getElementById("caja");
