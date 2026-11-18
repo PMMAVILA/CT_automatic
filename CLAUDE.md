@@ -11,7 +11,7 @@ Un ejecutable portable para Windows (`CorteOportunidades.exe`) que, en la PC del
    leyéndolo de **Thunderbird** (buzón local mbox/maildir) o por **IMAP**.
 2. Extrae el adjunto `OPORTUNIDADES_FC_PREMIUM_MDY_AAAAMMDD_HH.xlsx`.
 3. Reproduce los indicadores del dashboard de Excel del área (`Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY_<MES>.xlsx`).
-4. Arma el corte (texto con formato de WhatsApp y 3 imágenes PNG: resumen, ranking y supervisores) y lo envía por la
+4. Arma el corte (texto con formato de WhatsApp y 4 imágenes PNG: resumen, ranking, supervisores y asesores por supervisor) y lo envía por la
    **WhatsApp Business Cloud API** oficial de Meta.
 5. Recuerda qué correos ya envió para no repetir, y acumula un historial para comparar contra el mes anterior.
 
@@ -81,6 +81,12 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
   La campaña mostrada es la de la mayoría de sus registros. Los asesores sin supervisor van al
   final como "Sin supervisor", sin número. Texto + imagen `corte_supervisores.png`
   (barras con el color de la campaña y línea de referencia en el % total).
+- **Asesores por supervisor**: dentro de cada supervisor (en el orden del ranking de supervisores),
+  Top cumplidas y Top desperdicio con las mismas reglas que el ranking por campaña
+  (`mejores_y_peores()`). Va solo como imagen `corte_equipos.png` (en el texto no cabe por el
+  límite de 4096 caracteres). El equipo completo queda en `salida/asesores_por_supervisor.csv`
+  (`;` y coma decimal, para Excel en español); no se envía. Un asesor con dos códigos en
+  campañas distintas aparece en el equipo de cada supervisor: es correcto.
 - **Motivos de desperdicio**: conteo de `clase` sobre las desperdiciadas del mes (también `subclase`).
 - **Nombres** (asesores y supervisores) se muestran con `nombre_legible()` (`APELLIDO,NOMBRE` → `Apellido, Nombre`, en Title Case).
 - **No repetir envíos**: el `Message-ID` del correo enviado se guarda en `procesados.json`. Si el

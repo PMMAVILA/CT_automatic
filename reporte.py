@@ -35,7 +35,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -297,7 +297,13 @@ def main() -> None:
                     graficos.imagen_ranking(corte, salida / "corte_ranking.png", top)]
         if sup := graficos.imagen_supervisores(corte, salida / "corte_supervisores.png"):
             imagenes.append(sup)
+        if eq := graficos.imagen_equipos(corte, salida / "corte_equipos.png", top):
+            imagenes.append(eq)
     (salida / "corte.txt").write_text(texto, encoding="utf-8")
+    detalle = op.detalle_equipos(corte)
+    if not detalle.empty:   # utf-8-sig y ';' para que Excel en español lo abra bien
+        detalle.to_csv(salida / "asesores_por_supervisor.csv", index=False, sep=";",
+                       decimal=",", encoding="utf-8-sig")
 
     print("\n" + "-" * 50 + "\n" + texto + "\n" + "-" * 50)
     for p in imagenes:

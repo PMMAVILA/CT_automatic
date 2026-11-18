@@ -86,6 +86,17 @@ def verificar_supervisores() -> None:
     assert s.set_index("supervisor").loc["S3", "campana"] == "Y"
     assert s["cumplidas"].sum() == (df["oportunidad"] == op.CUMPLIDA).sum()
 
+    # Ranking de asesores dentro de cada supervisor
+    df["agente"] = df["asesor"]
+    df["clase"] = df["subclase"] = "MOTIVO"
+    df["dia_registro"] = df["fecha_hora"] = pd.Timestamp(2026, 11, 2, 9)
+    c = op.calcular(df, pd.Timestamp(2026, 11, 2, 10).to_pydatetime(), ["X", "Y"])
+    e = op.equipo(c, "S3")
+    assert list(e["agente"]) == ["C"] and int(e["desperdiciadas"].iloc[0]) == 2
+    assert c.equipos["cumplidas"].sum() == s["cumplidas"].sum(), "equipos no cuadra con supervisores"
+    mejores, peores = op.mejores_y_peores(c.equipos.drop(columns="supervisor"), 2)
+    assert list(mejores["agente"]) == ["B", "D"] and list(peores["agente"]) == ["C", "A"]
+
 
 def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="corte_"))
@@ -147,12 +158,18 @@ def main() -> None:
     texto = (tmp / "salida" / "corte.txt").read_text(encoding="utf-8")
     assert "vs mes ant." in texto, "no comparó contra el mes anterior"
     assert "Ana Lucia" in texto.title() or "ANA LUCIA" in texto, "no cruzó nombres de la planilla"
-    assert llamadas.count("messages:image") == 9 and llamadas.count("messages:text") == 3
+    assert llamadas.count("messages:image") == 12 and llamadas.count("messages:text") == 3
     assert "Ranking por supervisor" in texto and "Supervisor, Dos Demo (Full Claro Black)" in texto, \
         "no armó el ranking por supervisor"
     lineas_sup = texto.split("Ranking por supervisor")[1].split("\n\n")[0].splitlines()[1:]
     assert lineas_sup[-1].startswith("• Sin supervisor"), "Sin supervisor debe ir al final y sin número"
     assert (tmp / "salida" / "corte_supervisores.png").exists()
+    assert (tmp / "salida" / "corte_equipos.png").exists()
+    eq = pd.read_csv(tmp / "salida" / "asesores_por_supervisor.csv", sep=";", decimal=",")
+    assert len(eq) == len(NOMBRES) and eq["asesor"].is_unique, "cada asesor debe salir una vez"
+    assert list(eq["supervisor"].drop_duplicates())[-1] == op.SIN_SUPERVISOR
+    assert (eq.groupby("supervisor")["puesto"].min() == 1).all()
+    assert "customer_id" not in eq.columns
     verificar_supervisores()
     hist = pd.read_csv(tmp / "historial.csv")
     assert "customer_id" not in hist.columns, "el historial no debe guardar datos del cliente"

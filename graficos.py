@@ -9,7 +9,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, MaxNLocator
 
-from oportunidades import MESES, SIN_SUPERVISOR, Corte, nombre_legible, pct
+from oportunidades import MESES, SIN_SUPERVISOR, Corte, equipo, mejores_y_peores, nombre_legible, pct
 
 SUPERFICIE = "#fcfcfb"
 TEXTO = "#0b0b0b"
@@ -130,31 +130,44 @@ def _corta(nombre: str, n: int = 31) -> str:
 
 
 
+# Medidas de los bloques de ranking, en pulgadas (iguales en cualquier alto de figura)
+CABECERA_BLOQUE = 0.336
+FILA_BLOQUE = 0.326
+
+
+def _bloque_ranking(fig, y0: float, titulo: str, color_titulo: str, r, top: int,
+                    detalle: str = "") -> None:
+    """Título en y0 (fracción de la figura) y debajo, en dos columnas, el top de
+    cumplidas y el de desperdicio de la tabla r (agente, cumplidas, desperdiciadas, pct)."""
+    alto = fig.get_figheight()
+    cab, fila = CABECERA_BLOQUE / alto, FILA_BLOQUE / alto
+    fig.add_artist(plt.Rectangle((0.05, y0 - 0.038 / alto), 0.012, 0.211 / alto, color=color_titulo,
+                                 transform=fig.transFigure))
+    fig.text(0.07, y0, titulo, fontsize=12, fontweight="bold", va="bottom")
+    if detalle:
+        fig.text(0.95, y0, detalle, fontsize=8, color=TEXTO_2, va="bottom", ha="right")
+    mejores, peores = mejores_y_peores(r, top)
+    for j, (sub, tabla, campo, color) in enumerate([
+            ("Top cumplidas", mejores, "cumplidas", BUENO),
+            ("Top desperdicio", peores, "desperdiciadas", CRITICO)]):
+        x0 = 0.05 + j * 0.47
+        fig.text(x0, y0 - cab, f"● {sub}", color=color, fontsize=9, fontweight="bold")
+        fig.text(x0 + 0.42, y0 - cab, "cant. · %aprov.", color=TEXTO_3, fontsize=7, ha="right")
+        for k, f in enumerate(tabla.itertuples(), 1):
+            yy = y0 - cab - k * fila
+            fig.text(x0, yy, f"{k}.", color=TEXTO_3, fontsize=8.5)
+            fig.text(x0 + 0.03, yy, _corta(nombre_legible(f.agente)), fontsize=7.5)
+            fig.text(x0 + 0.42, yy, f"{getattr(f, campo)} · {pct(f.pct)}",
+                     fontsize=8, ha="right", fontweight="bold")
+
+
 def imagen_ranking(c: Corte, ruta: Path, top: int = 5, top_motivos: int = 7) -> Path:
     fig = plt.figure(figsize=(7.2, 9.6), dpi=150)
     _encabezado(fig, c, "ranking de asesores y motivos")
 
     alto_bloque = 0.23
     for i, (n, col) in enumerate(zip(c.campanas, SERIES)):
-        r = c.ranking[n]
-        y0 = 0.885 - i * (alto_bloque + 0.02)
-        fig.add_artist(plt.Rectangle((0.05, y0 - 0.004), 0.012, 0.022, color=col,
-                                     transform=fig.transFigure))
-        fig.text(0.07, y0, n, fontsize=12, fontweight="bold", va="bottom")
-        mejores = r.sort_values(["cumplidas", "pct"], ascending=False).head(top)
-        peores = r.sort_values(["desperdiciadas", "pct"], ascending=[False, True]).head(top)
-        for j, (titulo, tabla, campo, color) in enumerate([
-                ("Top cumplidas", mejores, "cumplidas", BUENO),
-                ("Top desperdicio", peores, "desperdiciadas", CRITICO)]):
-            x0 = 0.05 + j * 0.47
-            fig.text(x0, y0 - 0.035, f"● {titulo}", color=color, fontsize=9, fontweight="bold")
-            fig.text(x0 + 0.42, y0 - 0.035, "cant. · %aprov.", color=TEXTO_3, fontsize=7, ha="right")
-            for k, f in enumerate(tabla.itertuples(), 1):
-                yy = y0 - 0.035 - k * 0.034
-                fig.text(x0, yy, f"{k}.", color=TEXTO_3, fontsize=8.5)
-                fig.text(x0 + 0.03, yy, _corta(nombre_legible(f.agente)), fontsize=7.5)
-                fig.text(x0 + 0.42, yy, f"{getattr(f, campo)} · {pct(f.pct)}",
-                         fontsize=8, ha="right", fontweight="bold")
+        _bloque_ranking(fig, 0.885 - i * (alto_bloque + 0.02), n, col, c.ranking[n], top)
 
     # Motivos de desperdicio
     m = c.motivos.head(top_motivos).iloc[::-1]
@@ -221,6 +234,33 @@ def imagen_supervisores(c: Corte, ruta: Path) -> Path | None:
                                          color=colores[n], transform=fig.transFigure))
             fig.text(x + 0.026, 1 - 0.97 / alto, n, fontsize=8, color=TEXTO_2, va="center")
             x += 0.05 + 0.0115 * len(n)
+
+    fig.savefig(ruta)
+    plt.close(fig)
+    return ruta
+
+
+def imagen_equipos(c: Corte, ruta: Path, top: int = 5) -> Path | None:
+    """Ranking de asesores dentro de cada supervisor (top cumplidas y top
+    desperdicio), en el orden del ranking de supervisores. None si no hay datos."""
+    s = c.supervisores
+    if s.empty or s["supervisor"].eq(SIN_SUPERVISOR).all():
+        return None
+    colores = {n: col for n, col in zip(c.campanas, SERIES)}
+    filas = [min(top, len(equipo(c, x))) for x in s["supervisor"]]
+    alturas = [CABECERA_BLOQUE + n * FILA_BLOQUE + 0.42 for n in filas]   # pulgadas por bloque
+    alto = 1.05 + sum(alturas) + 0.1
+    fig = plt.figure(figsize=(7.2, alto), dpi=150)
+    _encabezado(fig, c, f"asesores por supervisor · {MESES[c.corte.month - 1]}")
+
+    y = alto - 1.05 - 0.2                                  # pulgadas desde abajo
+    for i, (f, h) in enumerate(zip(s.itertuples(), alturas), 1):
+        sin = f.supervisor == SIN_SUPERVISOR
+        titulo = SIN_SUPERVISOR if sin else f"{i}. {_corta(nombre_legible(f.supervisor), 34)}"
+        detalle = f"{f.campana} · {pct(f.pct)} · {f.asesores} as."
+        _bloque_ranking(fig, y / alto, titulo, TEXTO_3 if sin else colores.get(f.campana, TEXTO_3),
+                        equipo(c, f.supervisor), top, detalle)
+        y -= h
 
     fig.savefig(ruta)
     plt.close(fig)

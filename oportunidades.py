@@ -127,6 +127,8 @@ class Corte:
     submotivos: pd.DataFrame            # desperdiciadas por subclase
     supervisores: pd.DataFrame = field(default_factory=pd.DataFrame)
     # ↑ por supervisor: supervisor, campana, asesores, cumplidas, desperdiciadas, total, pct
+    equipos: pd.DataFrame = field(default_factory=pd.DataFrame)
+    # ↑ por supervisor y asesor: supervisor, agente, cumplidas, desperdiciadas, total, pct
     sin_campana: int = 0
     extra: dict = field(default_factory=dict)
 
@@ -167,6 +169,8 @@ def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
         ranking[c] = r
 
     supervisores = ranking_supervisores(mes)
+    equipos = (_tabla(mes, ["supervisor", "agente"]).reset_index() if "supervisor" in mes
+               else pd.DataFrame(columns=["supervisor", "agente", "cumplidas", "desperdiciadas", "total", "pct"]))
 
     desp = mes[mes["oportunidad"] == DESPERDICIADA]
     motivos = desp["clase"].value_counts().rename("cantidad").to_frame()
@@ -179,7 +183,7 @@ def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
         mes=_por_campana(mes, campanas), hoy=_por_campana(hoy, campanas),
         ayer=_por_campana(ayer, campanas), mes_anterior=_por_campana(prev, campanas),
         diario=_tabla(mes, ["dia_registro", "campana"]).reset_index(),
-        ranking=ranking, motivos=motivos, submotivos=submotivos, supervisores=supervisores,
+        ranking=ranking, motivos=motivos, submotivos=submotivos, supervisores=supervisores, equipos=equipos,
         sin_campana=int((df["campana"] == "Otra").sum()),
     )
 
@@ -200,6 +204,34 @@ def ranking_supervisores(mes: pd.DataFrame) -> pd.DataFrame:
     t["_pct"] = t["pct"].astype(float).fillna(-1)
     t = t.sort_values(["_sin", "_pct", "cumplidas"], ascending=[True, False, False])
     return t[cols].reset_index(drop=True)
+
+
+def mejores_y_peores(r: pd.DataFrame, top: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Top cumplidas (cumplidas desc, % desc) y top desperdicio (desperdiciadas
+    desc, % asc), igual que las hojas RANKING del dashboard."""
+    return (r.sort_values(["cumplidas", "pct"], ascending=False).head(top),
+            r.sort_values(["desperdiciadas", "pct"], ascending=[False, True]).head(top))
+
+
+def equipo(c: Corte, supervisor: str) -> pd.DataFrame:
+    """Asesores de un supervisor (columnas como en c.ranking)."""
+    return c.equipos[c.equipos["supervisor"] == supervisor].drop(columns="supervisor")
+
+
+def detalle_equipos(c: Corte) -> pd.DataFrame:
+    """Todos los asesores agrupados por supervisor, en el orden del ranking de
+    supervisores y dentro de cada equipo por cumplidas y %. Para el CSV."""
+    filas = []
+    for s in c.supervisores.itertuples():
+        e = equipo(c, s.supervisor).sort_values(["cumplidas", "pct"], ascending=False)
+        for puesto, f in enumerate(e.itertuples(), 1):
+            filas.append({"supervisor": s.supervisor if s.supervisor == SIN_SUPERVISOR
+                          else nombre_legible(s.supervisor),
+                          "campana": s.campana, "puesto": puesto, "asesor": nombre_legible(f.agente),
+                          "cumplidas": int(f.cumplidas), "desperdiciadas": int(f.desperdiciadas),
+                          "total": int(f.total),
+                          "pct_aprovechamiento": None if pd.isna(f.pct) else round(float(f.pct) * 100, 1)})
+    return pd.DataFrame(filas)
 
 
 # ---------------------------------------------------------------------- texto
@@ -242,8 +274,7 @@ def armar_texto(c: Corte, top: int = 5, top_motivos: int = 3) -> str:
         r = c.ranking[nombre]
         if r.empty:
             continue
-        mejores = r.sort_values(["cumplidas", "pct"], ascending=False).head(top)
-        peores = r.sort_values(["desperdiciadas", "pct"], ascending=[False, True]).head(top)
+        mejores, peores = mejores_y_peores(r, top)
         L += ["", f"🏆 *Top {top} cumplidas — {nombre}*"]
         L += [f"{i}. {nombre_legible(f.agente)} — {f.cumplidas} ({pct(f.pct)})"
               for i, f in enumerate(mejores.itertuples(), 1)]
