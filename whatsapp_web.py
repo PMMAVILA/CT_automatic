@@ -104,19 +104,77 @@ class WhatsAppWeb:
         pagina.set_default_timeout(30_000)
         return pagina
 
+    # Helpers que trabajan con JavaScript simple dentro de la página, SIN los chequeos de
+    # visibilidad de Playwright (locator.click/wait_for usan element.checkVisibility, que no existe
+    # en Edge/Chrome anteriores a la versión 105 y es común en PCs corporativas sin actualizar).
+    @staticmethod
+    def _js(pagina, codigo: str, arg=None, defecto=None):
+        try:
+            return pagina.evaluate(codigo, arg)
+        except Exception as e:                       # página navegando/recargándose
+            if "closed" in str(e).lower() and pagina.is_closed():
+                raise ErrorWhatsAppWeb("Se cerró la ventana de WhatsApp Web antes de terminar.") from e
+            return defecto
+
+    def _hay(self, pagina, sel: str) -> bool:
+        return bool(self._js(pagina, "s => document.querySelectorAll(s).length", sel, 0))
+
+    def _esperar(self, pagina, sel: str, segundos: float, desaparecer: bool = False) -> bool:
+        fin = time.time() + segundos
+        while time.time() < fin:
+            if self._hay(pagina, sel) != desaparecer:
+                return True
+            time.sleep(0.3)
+        return False
+
+    def _clic(self, pagina, sel: str) -> bool:
+        """Clic 'humano' (mousedown, mouseup, click) sobre el primer elemento que coincide."""
+        return bool(self._js(pagina, """s => {
+            const e = document.querySelector(s);
+            if (!e) return false;
+            if (e.scrollIntoView) e.scrollIntoView({ block: "center" });
+            if (e.focus) e.focus();
+            for (const t of ["mousedown", "mouseup", "click"])
+                e.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
+            return true;
+        }""", sel, False))
+
+    def _enfocar(self, pagina, sel: str) -> bool:
+        return bool(self._js(pagina, "s => { const e = document.querySelector(s); if (!e) return false; "
+                                     "e.focus(); return true; }", sel, False))
+
+    def _texto(self, pagina, sel: str) -> str:
+        return self._js(pagina, "s => { const e = document.querySelector(s); return e ? e.innerText : ''; }",
+                        sel, "") or ""
+
+    def _version_navegador(self, pagina) -> None:
+        """Versión REAL del navegador (por CDP; el agente de usuario puede estar cambiado)."""
+        producto = ""
+        try:
+            producto = pagina.context.new_cdp_session(pagina).send("Browser.getVersion").get("product", "")
+        except Exception:
+            producto = self._js(pagina, "() => navigator.userAgent", None, "") or ""
+        m = re.search(r"(?:Chrome|Edg)/(\d+)", producto)
+        if not m:
+            return
+        nombre = {"msedge": "Edge", "chrome": "Chrome"}.get(self.navegador, "navegador")
+        print(f"  Versión del navegador: {nombre} {m[1]}", flush=True)
+        if int(m[1]) < 110:
+            print(f"  Aviso: tu {nombre} ({m[1]}) es antiguo. Funciona, pero conviene actualizarlo "
+                  "(en Edge: edge://settings/help).", flush=True)
+
     def _estado(self, pagina) -> str:
         """'listo' (lista de chats), 'qr' (pide vincular), 'cerrada' o 'cargando'.
         Nunca lanza: WhatsApp Web se recarga sola y en ese momento no hay página que consultar."""
         try:
             if pagina.is_closed():
                 return "cerrada"
-            if pagina.locator(self.sel["listo"]).count() and not pagina.locator(self.sel["qr"]).count():
+            if self._hay(pagina, self.sel["listo"]) and not self._hay(pagina, self.sel["qr"]):
                 return "listo"
-            if pagina.locator(self.sel["qr"]).count():
+            if self._hay(pagina, self.sel["qr"]):
                 return "qr"
-        except Exception as e:                       # navegación en curso, contexto destruido, etc.
-            if "closed" in str(e).lower():
-                return "cerrada"
+        except ErrorWhatsAppWeb:
+            return "cerrada"
         return "cargando"
 
     def _esperar_sesion(self, pagina, visible: bool, espera_qr: int) -> None:
@@ -173,6 +231,8 @@ class WhatsAppWeb:
             contexto = self._abrir(p, visible=True)
             try:
                 pagina = self._pagina(contexto)
+                pagina.goto("about:blank")
+                self._version_navegador(pagina)
                 self._esperar_sesion(pagina, True, self.espera_qr)
                 self._marcar_vinculado()
                 print("WhatsApp Web vinculado. Ya puedes enviar los cortes.")
@@ -198,31 +258,36 @@ class WhatsAppWeb:
         if es_numero(destino):
             pagina.goto(f"{self.url}/send?phone={limpiar_destino(destino)}", wait_until="domcontentloaded",
                         timeout=60_000)
-            pagina.wait_for_selector(f"{caja}, {self.sel['aviso']}", timeout=90_000)
-            if not pagina.locator(caja).count():
-                aviso = pagina.locator(self.sel["aviso"]).first.inner_text(timeout=5_000)
-                raise ErrorWhatsAppWeb(' '.join(aviso.split())[:160])
+            if not self._esperar(pagina, f"{caja}, {self.sel['aviso']}", 90):
+                raise ErrorWhatsAppWeb("No se abrió el chat (WhatsApp Web no terminó de cargar).")
+            if not self._hay(pagina, caja):
+                time.sleep(1)                       # el aviso a veces aparece antes que el chat
+                if not self._hay(pagina, caja):
+                    aviso = self._texto(pagina, self.sel["aviso"])
+                    raise ErrorWhatsAppWeb(" ".join(aviso.split())[:160] or "No se pudo abrir el chat.")
         else:
-            buscar = pagina.locator(self.sel["buscar"]).first
-            buscar.click()
+            if not self._esperar(pagina, self.sel["buscar"], 30):
+                raise ErrorWhatsAppWeb("No encontré el buscador de chats de WhatsApp Web.")
+            self._clic(pagina, self.sel["buscar"])
+            self._enfocar(pagina, self.sel["buscar"])
             pagina.keyboard.press("Control+A")
             pagina.keyboard.press("Delete")
             pagina.keyboard.type(destino, delay=20)
-            resultado = pagina.locator(f'#pane-side span[title="{destino}"], span[title="{destino}"]').first
-            try:
-                resultado.wait_for(timeout=15_000)
-            except Exception as e:
+            titulo = destino.replace("\\", "\\\\").replace('"', '\\"')
+            resultado = f'#pane-side span[title="{titulo}"], span[title="{titulo}"]'
+            if not self._esperar(pagina, resultado, 15):
                 raise ErrorWhatsAppWeb(f"No encontré el chat o grupo '{destino}' (debe llamarse exactamente "
-                                       "así en tu WhatsApp).") from e
-            resultado.click()
-            pagina.wait_for_selector(caja, timeout=30_000)
+                                       "así en tu WhatsApp).")
+            self._clic(pagina, resultado)
+            if not self._esperar(pagina, caja, 30):
+                raise ErrorWhatsAppWeb(f"Se encontró '{destino}' pero no se abrió el chat.")
 
     def _pegar(self, pagina, selector: str, texto: str = "", archivos: list[Path] | None = None) -> None:
         """Pega texto o imágenes con un evento 'paste' (respeta saltos de línea y emojis)."""
         datos = [{"nombre": a.name, "b64": base64.b64encode(a.read_bytes()).decode()} for a in archivos or []]
-        pagina.locator(selector).first.click()
-        pagina.evaluate("""([sel, texto, datos]) => {
+        self._js(pagina, """([sel, texto, datos]) => {
             const el = document.querySelector(sel);
+            if (!el) return false;
             const dt = new DataTransfer();
             if (texto) dt.setData("text/plain", texto);
             for (const d of datos) {
@@ -231,45 +296,65 @@ class WhatsAppWeb:
             }
             el.focus();
             el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+            return true;
         }""", [selector, texto, datos])
+
+    def _poner_archivos(self, pagina, selector: str, archivos: list[Path]) -> bool:
+        """Carga las imágenes en el <input type=file> de 'Fotos y videos' (sin el diálogo de Windows)."""
+        datos = [{"nombre": a.name, "b64": base64.b64encode(a.read_bytes()).decode()} for a in archivos]
+        return bool(self._js(pagina, """([sel, datos]) => {
+            const todos = document.querySelectorAll(sel);
+            const inp = todos[todos.length - 1];          // el más reciente (el del menú recién abierto)
+            if (!inp) return false;
+            const dt = new DataTransfer();
+            for (const d of datos) {
+                const bin = Uint8Array.from(atob(d.b64), c => c.charCodeAt(0));
+                dt.items.add(new File([bin], d.nombre, { type: "image/png" }));
+            }
+            inp.files = dt.files;
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+            return true;
+        }""", [selector, datos], False))
 
     def _enviar_texto(self, pagina, texto: str) -> None:
         caja = self.sel["mensaje"]
+        self._clic(pagina, caja)
         self._pegar(pagina, caja, texto=texto)
         time.sleep(0.4)
-        if not pagina.locator(caja).first.inner_text().strip():      # no aceptó el pegado: tecleo
-            pagina.locator(caja).first.click()
+        if not self._texto(pagina, caja).strip():      # no aceptó el pegado: tecleo
+            self._enfocar(pagina, caja)
             for i, linea in enumerate(texto.split("\n")):
                 if i:
                     pagina.keyboard.press("Shift+Enter")
                 if linea:
                     pagina.keyboard.insert_text(linea)
+        self._enfocar(pagina, caja)
         pagina.keyboard.press("Enter")
 
     def _enviar_imagenes(self, pagina, imagenes: list[Path]) -> None:
         if not imagenes:
             return
-        try:                                   # 1) botón Adjuntar → Fotos y videos
-            pagina.locator(self.sel["adjuntar"]).first.click(timeout=8_000)
-            pagina.locator(self.sel["input_imagen"]).first.set_input_files([str(p) for p in imagenes],
-                                                                         timeout=8_000)
-        except Exception:                      # 2) pegarlas en la caja del mensaje
+        vista = self.sel["vista_previa"]
+        # 1) botón Adjuntar → input de "Fotos y videos"; 2) si no, pegarlas en la caja del mensaje
+        puestas = (self._clic(pagina, self.sel["adjuntar"]) and self._esperar(pagina, self.sel["input_imagen"], 8)
+                   and self._poner_archivos(pagina, self.sel["input_imagen"], imagenes)
+                   and self._esperar(pagina, vista, 15))
+        if not puestas:
             pagina.keyboard.press("Escape")
             self._pegar(pagina, self.sel["mensaje"], archivos=imagenes)
-        vista = pagina.locator(self.sel["vista_previa"]).first
-        vista.wait_for(timeout=30_000)
-        time.sleep(1.0)                        # que terminen de cargar las miniaturas
-        vista.click()
+            if not self._esperar(pagina, vista, 30):
+                raise ErrorWhatsAppWeb("No apareció la vista previa de las imágenes.")
+        time.sleep(1.0)                                # que terminen de cargar las miniaturas
+        self._clic(pagina, vista)
+        self._enfocar(pagina, vista)
         pagina.keyboard.press("Enter")
-        vista.wait_for(state="detached", timeout=60_000)
+        if not self._esperar(pagina, vista, 60, desaparecer=True):
+            raise ErrorWhatsAppWeb("Las imágenes no se terminaron de enviar.")
 
     def _esperar_envio(self, pagina, limite: int = 120) -> None:
-        fin = time.time() + limite
         time.sleep(1.0)
-        while pagina.locator(self.sel["pendiente"]).count():
-            if time.time() > fin:
-                raise ErrorWhatsAppWeb("Los mensajes siguen pendientes (¿sin internet en el celular?).")
-            time.sleep(0.5)
+        if not self._esperar(pagina, self.sel["pendiente"], limite, desaparecer=True):
+            raise ErrorWhatsAppWeb("Los mensajes siguen pendientes (¿sin internet en el celular?).")
 
     def enviar(self, texto: str, corto: str, imagenes: list[Path], numeros: list[str] | None = None) -> None:
         """Envía el texto y las imágenes a cada destino (número o nombre de chat/grupo)."""
@@ -283,6 +368,7 @@ class WhatsAppWeb:
             contexto = self._abrir(p, self.visible)
             try:
                 pagina = self._pagina(contexto)
+                self._version_navegador(pagina)
                 self._esperar_sesion(pagina, self.visible, self.espera_qr)
                 self._marcar_vinculado()
                 for destino in destinos:

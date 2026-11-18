@@ -212,6 +212,10 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 - Texto e imágenes se **pegan** con un evento `paste` sintético (respeta saltos de línea y emojis);
   si el texto no entra, se teclea con Shift+Enter. Imágenes: botón Adjuntar → input de fotos, o
   pegadas. Se envía con Enter y se espera a que no quede el relojito `msg-time`.
+- **Compatibilidad con Edge/Chrome viejos (< 105, comunes en PCs corporativas)**: NO usar acciones de
+  Playwright con chequeo de visibilidad (`locator.click/wait_for/inner_text`, `wait_for_selector`…):
+  usan `element.checkVisibility`, que esos navegadores no tienen. Usar los helpers `_hay`, `_esperar`,
+  `_clic`, `_enfocar`, `_texto` (JavaScript simple vía `evaluate`). `prueba_simulada.py` lo verifica.
 - Un destino que falla no frena a los demás; al final se lanza `ErrorWhatsAppWeb` con el resumen
   y queda captura en `whatsapp_error.png`.
 - Los selectores están en `SELECTORES` y se pueden sobrescribir en `whatsapp_web.selectores`

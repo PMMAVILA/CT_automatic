@@ -267,6 +267,7 @@ def verificar_interfaz(tmp: Path) -> None:
 WHATSAPP_FALSO = r"""<!doctype html><html><head><meta charset="utf-8"><title>WhatsApp</title></head><body>
 <div id="app"></div>
 <script>
+delete Element.prototype.checkVisibility;        // como un Edge/Chrome anterior a la versión 105
 const CHATS = ["Supervisores MDY", "Familia"];
 const registrar = d => fetch("/registro", {method: "POST", body: JSON.stringify(d)});
 function render() {
@@ -310,7 +311,8 @@ function abrir(chat) {
   });
   document.querySelector('[aria-label="Adjuntar"]').onclick = () => {
     const i = document.createElement("input"); i.type = "file"; i.multiple = true; i.accept = "image/*,video/mp4";
-    i.style.display = "none"; i.onchange = () => vista(chat, i.files.length); document.body.appendChild(i);
+    i.style.display = "none"; i.onchange = () => { vista(chat, i.files.length); i.remove(); };
+    document.body.appendChild(i);
   };
 }
 function vista(chat, n) {
@@ -327,6 +329,21 @@ function pendiente() {                         // relojito que desaparece al "en
 }
 render();
 </script></body></html>"""
+
+
+def verificar_sin_chequeos_de_visibilidad() -> None:
+    """whatsapp_web.py no debe usar acciones de Playwright con chequeo de visibilidad
+    (locator.click, wait_for, wait_for_selector...): dependen de element.checkVisibility, que no
+    existe en Edge/Chrome < 105, comunes en PCs corporativas. Se usan los helpers _hay/_clic/_esperar."""
+    import ast
+
+    import whatsapp_web
+    prohibidos = {"locator", "wait_for_selector", "wait_for", "click", "fill", "hover", "check",
+                  "inner_text", "text_content", "set_input_files", "is_visible", "query_selector"}
+    arbol = ast.parse(Path(whatsapp_web.__file__).read_text(encoding="utf-8"))
+    usados = sorted({f"{n.func.attr} (línea {n.lineno})" for n in ast.walk(arbol)
+                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in prohibidos})
+    assert not usados, f"whatsapp_web.py usa acciones de Playwright no compatibles con Edge viejo: {usados}"
 
 
 def verificar_whatsapp_web(tmp: Path) -> None:
@@ -478,6 +495,7 @@ def main() -> None:
     verificar_lectura_thunderbird(tmp, buzon[1])
     verificar_deteccion_thunderbird(tmp, buzon[1])
     verificar_interfaz(tmp)
+    verificar_sin_chequeos_de_visibilidad()
     verificar_whatsapp_web(tmp)
 
     # Envío de prueba → confirmación (whatsapp.confirmar: true)
