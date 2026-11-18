@@ -378,9 +378,14 @@ function abrir(chat) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!CHATS.includes(chat)) enviarTexto(); }
   });
   document.querySelector('[aria-label="Adjuntar"]').onclick = () => {
-    const i = document.createElement("input"); i.type = "file"; i.multiple = true; i.accept = "image/*,video/mp4";
-    i.style.display = "none"; i.onchange = () => { vista(chat, i.files.length); i.remove(); };
-    document.body.appendChild(i);
+    // menú como el real: "Fotos y videos" y, DESPUÉS, "Nuevo sticker" (también acepta imágenes)
+    const menu = document.createElement("ul");
+    menu.innerHTML = `<li><span>Fotos y videos</span><input type="file" multiple accept="image/*,video/mp4,video/3gpp" style="display:none"></li>
+      <li><span>Nuevo sticker</span><input type="file" accept="image/*" style="display:none"></li>`;
+    document.body.appendChild(menu);
+    const [fotos, sticker] = menu.querySelectorAll("input");
+    fotos.onchange = () => { vista(chat, fotos.files.length); menu.remove(); };
+    sticker.onchange = () => { registrar({chat, tipo: "sticker", n: sticker.files.length}); menu.remove(); pendiente(); };
   };
 }
 function vista(chat, n) {                     // vista previa SIN caja de comentario: solo el botón Enviar

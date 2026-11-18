@@ -236,6 +236,10 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 - **Verificar cada envío**: tras el Enter, la caja del chat debe quedar vacía y la vista previa de
   imágenes debe cerrarse; si no, se pulsa el botón Enviar (`SELECTORES["enviar"]`; el de la vista
   previa es el que está fuera de `#main footer`). La copia falsa obliga a usar esos botones.
+- **Imágenes como fotos, NO como stickers**: el menú Adjuntar tiene varios `<input type=file>` que
+  aceptan imágenes, y el de "Nuevo sticker" también. `_poner_archivos()` usa solo el que acepta además
+  **video** (= "Fotos y videos") y descarta cualquiera ligado a stickers; si no lo hay, pega las
+  imágenes. La copia falsa tiene el input de stickers al final para detectar este error.
 - Un destino que falla no frena a los demás; al final se lanza `ErrorWhatsAppWeb` con el resumen
   y queda captura en `whatsapp_error.png`.
 - Los selectores están en `SELECTORES` y se pueden sobrescribir en `whatsapp_web.selectores`

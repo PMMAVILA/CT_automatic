@@ -420,11 +420,23 @@ class WhatsAppWeb:
         }""", [selector, texto, datos])
 
     def _poner_archivos(self, pagina, selector: str, archivos: list[Path]) -> bool:
-        """Carga las imágenes en el <input type=file> de 'Fotos y videos' (sin el diálogo de Windows)."""
+        """Carga las imágenes en el <input type=file> de 'Fotos y videos' (sin el diálogo de Windows).
+        OJO: el menú Adjuntar tiene varios inputs que aceptan imágenes; el de "Nuevo sticker" también.
+        Se usa solo el que acepta además video (= Fotos y videos) y nunca uno ligado a stickers;
+        si no hay ninguno así, devuelve False y las imágenes se pegan (llegan como fotos normales)."""
         datos = [{"nombre": a.name, "b64": base64.b64encode(a.read_bytes()).decode()} for a in archivos]
         return bool(self._js(pagina, """([sel, datos]) => {
-            const todos = document.querySelectorAll(sel);
-            const inp = todos[todos.length - 1];          // el más reciente (el del menú recién abierto)
+            const esSticker = x => {
+                for (let e = x, i = 0; e && i < 5; e = e.parentElement, i++) {
+                    const t = ((e.getAttribute && (e.getAttribute("aria-label") || e.getAttribute("title"))) || "")
+                              + " " + (i ? (e.innerText || "").slice(0, 80) : "");
+                    if (/sticker|calcoman|pegatina|figurinha/i.test(t)) return true;
+                }
+                return false;
+            };
+            const fotos = [...document.querySelectorAll(sel)]
+                .filter(x => /video/i.test(x.accept || "") && !esSticker(x));
+            const inp = fotos[fotos.length - 1];          // el del menú recién abierto
             if (!inp) return false;
             const dt = new DataTransfer();
             for (const d of datos) {
