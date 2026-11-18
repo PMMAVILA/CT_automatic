@@ -1,0 +1,174 @@
+# Corte automático de Oportunidades MDY → WhatsApp
+
+Idioma del proyecto: **español**, en código, comentarios, mensajes al usuario y commits.
+
+## 1. Qué hace
+
+Un ejecutable portable para Windows (`CorteOportunidades.exe`) que, en la PC del analista:
+
+1. Busca el correo más reciente con asunto
+   `OPORTUNIDADES DE MIGRACION - FULL CLARO / PREMIUM - MDY - AAAAMMDD Corte HH`,
+   leyéndolo de **Thunderbird** (buzón local mbox/maildir) o por **IMAP**.
+2. Extrae el adjunto `OPORTUNIDADES_FC_PREMIUM_MDY_AAAAMMDD_HH.xlsx`.
+3. Reproduce los indicadores del dashboard de Excel del área (`Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY_<MES>.xlsx`).
+4. Arma el corte (texto con formato de WhatsApp y 2 imágenes PNG) y lo envía por la
+   **WhatsApp Business Cloud API** oficial de Meta.
+5. Recuerda qué correos ya envió para no repetir, y acumula un historial para comparar contra el mes anterior.
+
+Se ejecuta con doble clic, por consola o desde una tarea programada de Windows (`--programar 30`).
+
+## 2. Estructura
+
+```
+(raíz del repositorio)
+├── CLAUDE.md            # esta guía (sin el anexo de código)
+├── reporte.py           # CLI y flujo: correo (Thunderbird/IMAP/.eml) → corte → WhatsApp; entrada del .exe
+├── oportunidades.py     # lógica de negocio: lectura, cruce con personal, KPIs, rankings, motivos, texto
+├── graficos.py          # imágenes PNG (matplotlib, backend Agg)
+├── prueba_simulada.py   # prueba de punta a punta con datos INVENTADOS y servicios simulados
+├── build_exe.py         # empaqueta con PyInstaller → dist/CorteOportunidades/ + .zip
+├── config.ejemplo.yaml  # plantilla de configuración (va dentro del .exe)
+├── LEEME.txt            # instrucciones para el usuario final (va en el .zip)
+├── README.md            # documentación para quien instala/configura
+├── requirements.txt
+├── .gitignore
+└── .github/workflows/build.yml   # compila y prueba el .exe en windows-latest
+```
+
+Responsabilidades: `oportunidades.py` no sabe nada de correo ni de WhatsApp; `graficos.py` solo
+recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
+
+## 3. Datos de entrada
+
+### Correo
+- Remitente: buzón automático del cliente. Llega varias veces al día ("Corte 14" = 14:00).
+- Cuerpo HTML con una tabla "avance diario de Oportunidad Cumplida… (últimos 10 días)". **Sirve
+  para validar**: los % y los "Cumpl./Tot." por día y campaña deben coincidir con lo que calculamos.
+- 1 adjunto `.xlsx` (llega como `application/octet-stream`).
+
+### Adjunto `OPORTUNIDADES_FC_PREMIUM_MDY_AAAAMMDD_HH.xlsx`
+- Hojas `BPO`, `RESUMEN` (tablas dinámicas, **no usar**) y **`BASE`** (registros).
+- `BASE` trae el **acumulado del mes en curso** hasta la hora del corte. Columnas:
+  `asesor` (código, ej. `E30xxxxx`), `dia_registro` (fecha), `nro_interaccion` (ID único),
+  `campana_fija`, `cargo` (`Asesor Full Claro Black Mdy` / `Asesor Clientes Premium Mdy`),
+  `bpo`, `clase`, `subclase`, `oportunidad` (`OPORTUNIDAD CUMPLIDA` / `OPORTUNIDAD DESPERDICIADA`),
+  `customer_id`, `linea`, `fecha_hora`, `customer_movil`.
+- `openpyxl` advierte "Unknown extension / Conditional Formatting extension": es normal.
+
+### Planilla de personal (hoja `CRUCE` del dashboard)
+- Columnas usadas: `CODIGO` (= `asesor`), `NOMBRE`, `POSICION`
+  (`Asesor Full Claro Black MDY`, `Asesor Clientes Premium MDY`, supervisores, etc.).
+- Se configura en `excel.personal_archivo` (por defecto `personal/…xlsx`).
+
+## 4. Reglas de negocio (validadas contra el dashboard)
+
+- **Campaña** = la de la `POSICION` en CRUCE (igual que el dashboard con BUSCARV); si el asesor
+  no está en CRUCE, se usa `cargo`. Mapeo por subcadena en `excel.campanas`:
+  `Full Claro Black: Full Claro`, `Clientes Premium: Premium`. Lo demás es "Otra" y se excluye.
+- **% aprovechamiento** = `cumplidas / (cumplidas + desperdiciadas)`.
+- **Acumulado del mes**: registros del mes del corte hasta la fecha del corte.
+- **Hoy**: `dia_registro` = día del corte y `fecha_hora` < hora del corte.
+  **Ayer a la misma hora**: día anterior con `fecha_hora` < hora del corte − 1 día.
+- **Hora del corte**: del nombre del adjunto (`_AAAAMMDD_HH`), si no del asunto
+  (`AAAAMMDD Corte HH`), si no la última `fecha_hora`.
+- **vs. mes anterior**: % del mes anterior completo, tomado de `historial.csv`. El adjunto solo trae
+  el mes en curso, por eso existe el historial. Sin datos previos no se muestra.
+- **Top cumplidas** por campaña: ordenar por `cumplidas` desc y luego `%` desc.
+  **Top desperdicio**: `desperdiciadas` desc y luego `%` asc. Igual que las hojas RANKING del dashboard.
+- **Motivos de desperdicio**: conteo de `clase` sobre las desperdiciadas del mes (también `subclase`).
+- **Nombres** se muestran con `nombre_legible()` (`APELLIDO,NOMBRE` → `Apellido, Nombre`, en Title Case).
+- **No repetir envíos**: el `Message-ID` del correo enviado se guarda en `procesados.json`. Si el
+  correo más reciente ya fue enviado, no se hace nada (aunque existan correos más viejos sin enviar).
+
+> Error conocido del dashboard de Excel (no de este programa): las hojas MOTIVOS DESPERDICIO,
+> TENDENCIA MENSUAL y "vs. mes anterior" usan rangos `DATA!$x$2:$x$714`, pero DATA ya tiene
+> más filas. Por eso esas cifras difieren de las nuestras. La corrección es usar `$4925`.
+
+### Cómo validar un cambio en los cálculos
+1. Con el adjunto real: los totales por campaña del día deben coincidir con la tabla del cuerpo
+   del correo (`--eml` + comparar `salida/corte.txt`).
+2. Con el dashboard: filtrando la hoja DATA a las mismas fechas, los KPIs de la hoja DASHBOARD
+   (Total, Cumplidas, Desperdiciadas, %) y el Top 5 deben ser idénticos.
+
+## 5. Comandos
+
+```bash
+pip install -r requirements.txt            # pandas, openpyxl, xlrd, matplotlib, requests, PyYAML
+python prueba_simulada.py                  # SIEMPRE antes de commitear; debe terminar en "OK —"
+python reporte.py --autoprueba             # lo mismo, por el punto de entrada del .exe
+python reporte.py --eml correo.eml --prueba
+python reporte.py --archivo OPORTUNIDADES_..._14.xlsx --prueba
+python reporte.py --prueba                 # busca el correo real (según config.yaml), no envía
+pip install pyinstaller && python build_exe.py   # genera dist/CorteOportunidades/ y el .zip
+```
+
+Opciones del CLI: `--config`, `--archivo`, `--eml`, `--prueba`, `--reenviar`, `--programar MIN`,
+`--desprogramar`, `--autoprueba`, `--sin-pausa`, `--version`.
+
+## 6. Requisitos del ejecutable portable (no romper)
+
+- **Un solo `.exe` (PyInstaller `--onefile --console`)** distribuido en una carpeta/zip con:
+  `CorteOportunidades.exe`, `config.yaml`, `config.ejemplo.yaml`, `credenciales.env`,
+  `LEEME.txt`, `personal/`. Sin instalador, sin Python, **sin permisos de administrador**.
+- **Rutas**: todo lo del usuario se lee y se escribe junto al `.exe` → usar siempre `reporte.BASE`
+  (`Path(sys.executable).parent` si `sys.frozen`). Los archivos empaquetados se leen de
+  `reporte.RECURSOS` (`sys._MEIPASS`). **Nunca** `Path.cwd()` ni `__file__` para datos del
+  usuario: la tarea programada no arranca en la carpeta del programa.
+- **Primera ejecución**: si falta `config.yaml`, se crea desde la plantilla y se explica qué hacer.
+- **Doble clic**: al terminar espera Enter para que se lea el resultado; `--sin-pausa` lo evita
+  (lo usa la tarea programada). Todo lo que se imprime también va a `log.txt`.
+- **Errores**: nunca dejar que el `.exe` se cierre con un traceback sin registrarlo;
+  `ejecutar()` captura todo, lo escribe en `log.txt` y devuelve código 1.
+- **Credenciales**: `credenciales.env` (CLAVE=valor) junto al `.exe` o variables de entorno.
+  Nunca dentro de `config.yaml` ni en el código.
+- **Tarea programada**: `schtasks /Create /SC MINUTE` para el usuario actual (sin admin).
+- **Tamaño**: ~70 MB. Si agregas dependencias, revisa `EXCLUIR` en `build_exe.py`; no metas Qt,
+  tkinter ni scipy. El backend de matplotlib debe seguir siendo `Agg`.
+- **Compilación**: PyInstaller no compila de forma cruzada. El `.exe` de Windows lo genera
+  `.github/workflows/build.yml` (Artifacts; con etiqueta `vX.Y.Z` → Releases).
+  El workflow ejecuta la autoprueba del `.exe` con un PATH **sin Python**: si falla, no se publica.
+- Al cambiar la versión, actualiza `__version__` en `reporte.py`.
+
+## 7. Privacidad y seguridad (reglas duras)
+
+Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
+
+- **Nunca** commitear Excel, `.eml`, `config.yaml`, `credenciales.env`, `historial.csv`,
+  `procesados.json`, `log.txt`, `salida/` ni `personal/` (ya están en `.gitignore`).
+- **Nunca** poner nombres, códigos de asesor, correos, servidores o cifras reales en código,
+  comentarios, docstrings, pruebas o commits. En ejemplos usa datos inventados
+  (`MARIA,JOSE PEREZGOMEZ`, `E9000`, `mail.tuempresa.com`).
+- `historial.csv` guarda solo `COLS_HISTORIAL` (sin `customer_id`, `linea` ni `customer_movil`).
+  `prueba_simulada.py` verifica esto.
+- Antes de cada commit: `git diff --cached | grep -iE "E30[0-9]{5}|@|claro|mdy.*\.com"` no debe
+  mostrar datos reales.
+
+## 8. WhatsApp Cloud API
+
+- `POST https://graph.facebook.com/<version>/<phone_number_id>/messages`, y `/media` para subir PNG.
+- **Regla de 24 h**: texto e imágenes libres solo llegan si el destinatario escribió en las
+  últimas 24 h. Para iniciar la conversación hay que usar una **plantilla aprobada**
+  (`whatsapp.modo: plantilla`, una variable `{{1}}` = `resumen_corto()`, máximo 1024 caracteres).
+- Texto ≤ 4096 caracteres. No hay envío a grupos.
+- En pruebas, `requests.post` se simula con `unittest.mock`: **nunca** llamar a la API real en tests.
+
+## 9. Convenciones
+
+- Python ≥ 3.10, `from __future__ import annotations`, tipado en firmas públicas.
+- Nombres en español (`armar_texto`, `cargar_base`). Sin dependencias nuevas sin necesidad.
+- Gráficos: colores fijos de `graficos.py` (verde = cumplidas, rojo = desperdiciadas, azul y
+  naranja = campañas en orden fijo); nunca un gráfico con dos ejes Y. Después de tocar una
+  imagen, genérala y **mírala** (`salida/*.png`): revisa que no haya textos encimados.
+- Todo cambio de lógica va con su caso en `prueba_simulada.py`.
+- Commits en español, en imperativo ("Agregar…", "Corregir…").
+
+## 10. Pendientes / ideas
+
+- [ ] Destinatarios por campaña (cada supervisor recibe solo su campaña) → `whatsapp.destinatarios`
+      como lista de `{numero, campanas}`.
+- [ ] Plantilla de WhatsApp aprobada y probada con la cuenta real (`modo: plantilla`).
+- [ ] Horario de envío (no enviar fuera de un rango, ej. 08:00–23:00).
+- [ ] Resumen de cierre de mes (último corte del mes) con tendencia mensual desde `historial.csv`.
+- [ ] Alertas: avisar si un corte esperado no llegó en X minutos.
+- [ ] Firma digital del `.exe` (certificado de firma de código) para evitar el aviso de SmartScreen.
+- [ ] Opcional: dashboard HTML local generado en `salida/` con la misma información.

@@ -1,0 +1,16 @@
+config.yaml
+salida/
+personal/
+procesados.json
+historial.csv
+log.txt
+__pycache__/
+# nunca subir datos reales
+*.xlsx
+*.xls
+*.xlsm
+credenciales.env
+*.eml
+dist/
+build/
+*.spec

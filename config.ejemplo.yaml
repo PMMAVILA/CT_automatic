@@ -1,0 +1,56 @@
+# Copia este archivo como config.yaml y ajústalo.
+# Las contraseñas y tokens NO van aquí: van en variables de entorno (ver README).
+
+correo:
+  # Texto que debe contener el asunto. El correo llega como:
+  # "OPORTUNIDADES DE MIGRACION - FULL CLARO / PREMIUM - MDY - 20261118 Corte 14"
+  asunto: "OPORTUNIDADES DE MIGRACION - FULL CLARO / PREMIUM - MDY"
+  extensiones: [".xlsx", ".xlsm", ".xls"]
+
+  # De dónde leer el correo:
+  #   thunderbird -> de las carpetas que Thunderbird guarda en esta PC (sin contraseñas)
+  #   imap        -> directo del servidor de correo
+  origen: thunderbird
+
+  # Si origen = thunderbird: ruta del ARCHIVO de la carpeta (sin extensión). Ver README.
+  # Windows: C:/Users/TU_USUARIO/AppData/Roaming/Thunderbird/Profiles/xxxx.default-release/ImapMail/mail.tuempresa.com/INBOX
+  thunderbird_carpeta: "C:/Users/TU_USUARIO/AppData/Roaming/Thunderbird/Profiles/xxxx.default-release/ImapMail/mail.tuempresa.com/INBOX"
+
+  # Si origen = imap:
+  servidor_imap: mail.tuempresa.com
+  puerto: 993
+  usuario: tu_usuario@tuempresa.com
+  carpeta: INBOX
+  solo_no_leidos: false
+
+excel:
+  hoja: BASE                         # hoja con los registros en el Excel que llega
+  # Planilla de personal (CODIGO → NOMBRE, POSICION). Puede ser tu mismo
+  # dashboard: se lee solo la hoja CRUCE. Ruta absoluta o relativa a esta carpeta.
+  personal_archivo: personal/Dashboard_OPORTUNIDADES_FC_PREMIUM_MDY.xlsx
+  personal_hoja: CRUCE
+  # Campañas: nombre a mostrar → texto que aparece en la POSICION (o en 'cargo')
+  campanas:
+    Full Claro Black: Full Claro
+    Clientes Premium: Premium
+
+reporte:
+  carpeta_salida: salida             # adjunto descargado, imágenes y texto del corte
+  historial: historial.csv           # acumulado de todos los cortes (para "vs mes anterior")
+  top: 5                             # asesores en cada ranking
+  top_motivos: 3                     # motivos de desperdicio en el texto
+  imagenes: true                     # enviar las 2 imágenes (resumen y ranking)
+
+whatsapp:
+  # WhatsApp Business Cloud API (oficial de Meta)
+  version_api: v23.0
+  phone_number_id: "123456789012345" # ID del número emisor (panel de Meta)
+  destinatarios:                     # formato internacional sin "+" ni espacios
+    - "51987654321"
+  # modo:
+  #   texto     -> texto completo + imágenes (solo si el destinatario escribió en las últimas 24 h)
+  #   plantilla -> plantilla aprobada con el resumen en {{1}} (para iniciar conversación)
+  modo: texto
+  plantilla:
+    nombre: corte_oportunidades
+    idioma: es

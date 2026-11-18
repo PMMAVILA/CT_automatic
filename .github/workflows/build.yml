@@ -1,0 +1,64 @@
+name: Build portable Windows
+
+# Compila el ejecutable portable para Windows: Python, pandas y matplotlib van
+# dentro, así que el PC de destino no necesita Python, instalación ni permisos
+# de administrador. El .zip queda en "Artifacts" de cada ejecución; con una
+# etiqueta v* (p. ej. v1.0.0) se publica en Releases.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Prueba simulada (con Python)
+        run: python prueba_simulada.py
+
+      - name: Construir ejecutable portable
+        run: python build_exe.py
+
+      # Con un PATH sin Python, para demostrar que el .exe no depende de él.
+      - name: Autoprueba del ejecutable sin Python
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist\CorteOportunidades\CorteOportunidades.exe").Path
+          $env:PATH = "C:\Windows\system32;C:\Windows"
+          & $exe --version
+          & $exe --autoprueba --sin-pausa
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist\*.zip | Format-Table Name, @{n="MB";e={[math]::Round($_.Length/1MB,1)}}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CorteOportunidades-Windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+      - name: Publicar en Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip

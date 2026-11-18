@@ -1,0 +1,50 @@
+CORTE OPORTUNIDADES MDY - versión portable
+==========================================
+
+No necesita instalación ni Python. Copia esta carpeta completa donde quieras
+(por ejemplo C:\CorteOportunidades o un USB) en la PC donde está Thunderbird.
+
+Contenido
+---------
+  CorteOportunidades.exe   el programa
+  config.yaml              TU configuración (ábrelo con el Bloc de notas)
+  credenciales.env         token de WhatsApp (y contraseña si usas IMAP)
+  personal\                copia aquí el Dashboard_OPORTUNIDADES...xlsx (hoja CRUCE)
+  config.ejemplo.yaml      copia de referencia, no se usa
+
+Se crean solos al usarlo:
+  salida\                  Excel descargado, corte.txt y las 2 imágenes
+  historial.csv            acumulado para comparar contra el mes anterior
+  procesados.json          correos ya enviados (para no repetir)
+  log.txt                  registro de cada ejecución
+
+Primeros pasos
+--------------
+1. config.yaml -> en "thunderbird_carpeta" pon la ruta de tu bandeja de Thunderbird:
+   Thunderbird > Configuración de cuentas > Configuración del servidor >
+   "Directorio local", y agrega /INBOX al final. Usa / en lugar de \.
+2. Copia el dashboard a la carpeta personal\ (o cambia "personal_archivo").
+3. Prueba sin enviar nada: abre una ventana de comandos en esta carpeta
+   (en la barra de direcciones del Explorador escribe cmd y Enter) y ejecuta:
+       CorteOportunidades.exe --prueba
+   Revisa salida\corte.txt y las imágenes.
+4. Pon el token en credenciales.env y los números en config.yaml (whatsapp).
+5. Programa el envío automático cada 30 minutos (no requiere administrador):
+       CorteOportunidades.exe --programar 30
+   Para quitarlo:  CorteOportunidades.exe --desprogramar
+
+Otras opciones
+--------------
+  CorteOportunidades.exe                  busca el último correo y envía el corte
+  CorteOportunidades.exe --eml correo.eml --prueba
+  CorteOportunidades.exe --archivo OPORTUNIDADES_..._14.xlsx --prueba
+  CorteOportunidades.exe --reenviar       vuelve a enviar el último corte
+  CorteOportunidades.exe --autoprueba     verifica el programa con datos inventados
+  CorteOportunidades.exe --help
+
+Notas
+-----
+- Windows puede mostrar "Windows protegió su PC" la primera vez porque el
+  programa no está firmado: "Más información" > "Ejecutar de todas formas".
+- Thunderbird debe estar abierto para que lleguen los correos nuevos.
+- Si algo falla, revisa log.txt.

@@ -1,0 +1,139 @@
+"""Prueba de punta a punta con datos INVENTADOS (no usa información real).
+
+Genera un Excel con el mismo formato de OPORTUNIDADES_FC_PREMIUM_MDY y una
+planilla de personal falsa, simula el buzón IMAP y la API de WhatsApp, y
+ejecuta reporte.py dos veces (octubre y noviembre) para validar el historial.
+
+    python prueba_simulada.py
+"""
+from __future__ import annotations
+
+import email.encoders
+import random
+import sys
+import tempfile
+from email.mime.base import MIMEBase
+from email.mime.multipart import MIMEMultipart
+from pathlib import Path
+from unittest import mock
+
+import pandas as pd
+import yaml
+
+import oportunidades as op
+import reporte
+
+CLASES = ["INFORMACIÓN - INFORMACIÓN GENERAL", "VARIACIÓN - FALLAS TÉCNICAS",
+          "VARIACIÓN - ESTADO DEL SERVICIO/CLIENTE", "SOLICITUD ANTICIPADA"]
+NOMBRES = ["ANA LUCIA PRUEBA", "BRUNO,ELIAS EJEMPLO", "CARLA FICTICIA", "DIEGO,MARIO DEMO",
+           "ELENA SIMULADA", "FABIO,LUIS MUESTRA", "GLORIA TEST", "HUGO,RAUL FALSO"]
+
+
+def generar(dir_: Path, anio: int, mes: int, ultimo_dia: int, hora: int) -> Path:
+    rnd = random.Random(mes)
+    personal = pd.DataFrame({
+        "CODIGO": [f"E{9000 + i}" for i in range(len(NOMBRES))], "NOMBRE": NOMBRES,
+        "POSICION": ["Asesor Full Claro Black MDY"] * 5 + ["Asesor Clientes Premium MDY"] * 3})
+    filas = []
+    for dia in range(1, ultimo_dia + 1):
+        for _ in range(rnd.randint(20, 40)):
+            i = rnd.randrange(len(NOMBRES))
+            h = rnd.randint(8, hora - 1 if dia == ultimo_dia else 22)
+            filas.append({
+                "asesor": f"E{9000 + i}", "dia_registro": pd.Timestamp(anio, mes, dia),
+                "nro_interaccion": f"{anio}{mes:02d}{len(filas):06d}",
+                "campana_fija": "x", "cargo": personal.POSICION[i].replace("MDY", "Mdy"), "bpo": "Mdy",
+                "clase": rnd.choice(CLASES), "subclase": "MIGRACIÓN DE TECNOLOGÍA",
+                "oportunidad": op.CUMPLIDA if rnd.random() < (0.30 if mes == 11 else 0.22) else op.DESPERDICIADA,
+                "customer_id": rnd.randint(1, 10**8), "linea": None,
+                "fecha_hora": pd.Timestamp(anio, mes, dia, h, rnd.randint(0, 59)), "customer_movil": None})
+    archivo = dir_ / f"OPORTUNIDADES_FC_PREMIUM_MDY_{anio}{mes:02d}{ultimo_dia:02d}_{hora}.xlsx"
+    with pd.ExcelWriter(archivo) as w:
+        pd.DataFrame({"x": []}).to_excel(w, sheet_name="RESUMEN", index=False)
+        pd.DataFrame(filas).to_excel(w, sheet_name="BASE", index=False)
+    with pd.ExcelWriter(dir_ / "personal.xlsx") as w:
+        personal.to_excel(w, sheet_name="CRUCE", index=False)
+    return archivo
+
+
+def correo_con(archivo: Path, msg_id: str) -> bytes:
+    m = MIMEMultipart()
+    fecha, hora = archivo.stem.split("_")[-2:]
+    m["Subject"] = f"OPORTUNIDADES DE MIGRACION - FULL CLARO / PREMIUM - MDY - {fecha} Corte {hora}"
+    m["Message-ID"] = msg_id
+    a = MIMEBase("application", "octet-stream")
+    a.set_payload(archivo.read_bytes())
+    email.encoders.encode_base64(a)
+    a.add_header("Content-Disposition", "attachment", filename=archivo.name)
+    m.attach(a)
+    return m.as_bytes()
+
+
+def main() -> None:
+    tmp = Path(tempfile.mkdtemp(prefix="corte_"))
+    cfg = yaml.safe_load((reporte.RECURSOS / "config.ejemplo.yaml").read_text(encoding="utf-8"))
+    cfg["correo"]["origen"] = "imap"
+    cfg["excel"]["personal_archivo"] = str(tmp / "personal.xlsx")
+    cfg["reporte"].update(carpeta_salida=str(tmp / "salida"), historial=str(tmp / "historial.csv"))
+    (tmp / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    reporte.ESTADO = tmp / "procesados.json"
+
+    buzon: list[bytes] = []
+    llamadas: list[str] = []
+
+    class IMAPFalso:
+        def __init__(self, *a): self.literal = None
+        def login(self, *a): pass
+        def select(self, *a, **k): return "OK", [b""]
+        def search(self, *a): return "OK", [" ".join(str(i + 1) for i in range(len(buzon))).encode()]
+        def fetch(self, n, q): return "OK", [(n, buzon[int(n) - 1])]
+        def logout(self): pass
+
+    def post_falso(url, **kw):
+        llamadas.append(url.rsplit("/", 1)[-1] + ":" + str(kw.get("json", {}).get("type", "media")))
+        r = mock.Mock(ok=True)
+        r.json.return_value = {"id": "MEDIA1"}
+        return r
+
+    env = {"CORREO_PASSWORD": "x", "WHATSAPP_TOKEN": "x"}
+    with mock.patch("imaplib.IMAP4_SSL", IMAPFalso), mock.patch("requests.post", post_falso), \
+            mock.patch.dict("os.environ", env), \
+            mock.patch.object(sys, "argv", ["reporte.py", "--config", str(tmp / "config.yaml")]):
+        buzon.append(correo_con(generar(tmp, 2026, 10, 31, 23), "<oct@x>"))
+        reporte.main()
+        buzon.append(correo_con(generar(tmp, 2026, 11, 18, 14), "<nov@x>"))
+        reporte.main()
+        n = len(llamadas)
+        reporte.main()                      # 3ra vez: ya procesado, no debe enviar
+        assert len(llamadas) == n, "reenvió un correo ya procesado"
+
+        # Thunderbird: buzón mbox local con un correo viejo, uno borrado y el más reciente
+        import mailbox
+        mb = mailbox.mbox(tmp / "INBOX")
+        for i, raw in enumerate([buzon[0], buzon[1], buzon[1]]):
+            m = mailbox.mboxMessage(raw)
+            m["X-Mozilla-Status"] = "0009" if i == 2 else "0001"
+            if i == 2:
+                m.replace_header("Message-ID", "<borrado@x>")
+                m["Date"] = "Thu, 19 Nov 2026 10:00:00 -0500"
+            mb.add(m)
+        mb.flush()
+        cfg["correo"].update(origen="thunderbird", thunderbird_carpeta=str(tmp / "INBOX"))
+        (tmp / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        reporte.ESTADO.unlink()
+        n = len(llamadas)
+        reporte.main()
+        assert len(llamadas) > n, "no leyó el correo desde Thunderbird"
+        assert "<nov@x>" in reporte.ESTADO.read_text(), "tomó un correo borrado o viejo"
+
+    texto = (tmp / "salida" / "corte.txt").read_text(encoding="utf-8")
+    assert "vs mes ant." in texto, "no comparó contra el mes anterior"
+    assert "Ana Lucia" in texto.title() or "ANA LUCIA" in texto, "no cruzó nombres de la planilla"
+    assert llamadas.count("messages:image") == 6 and llamadas.count("messages:text") == 3
+    hist = pd.read_csv(tmp / "historial.csv")
+    assert "customer_id" not in hist.columns, "el historial no debe guardar datos del cliente"
+    print(f"\nOK — prueba simulada superada. Archivos generados en {tmp}")
+
+
+if __name__ == "__main__":
+    main()
