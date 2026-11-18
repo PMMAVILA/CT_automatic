@@ -81,7 +81,7 @@ class WhatsAppWeb:
     # --------------------------------------------------------------- navegador
     def _abrir(self, p, visible: bool):
         opciones = dict(user_data_dir=str(self.perfil), headless=not visible, locale="es-ES",
-                        viewport={"width": 1280, "height": 860}, args=["--disable-notifications"])
+                        viewport={"width": 1280, "height": 860}, args=["--disable-notifications", "--no-first-run", "--no-default-browser-check"])
         if not visible:
             opciones["user_agent"] = AGENTE
         self.perfil.mkdir(parents=True, exist_ok=True)
@@ -104,21 +104,56 @@ class WhatsAppWeb:
         pagina.set_default_timeout(30_000)
         return pagina
 
-    def _esperar_sesion(self, pagina, visible: bool, espera_qr: int) -> None:
-        """Abre WhatsApp Web y espera la lista de chats; si pide QR, espera a que lo escaneen."""
-        pagina.goto(self.url, wait_until="domcontentloaded", timeout=60_000)
-        pagina.wait_for_selector(f'{self.sel["listo"]}, {self.sel["qr"]}', state="attached", timeout=90_000)
-        if pagina.locator(self.sel["listo"]).count():
-            return
-        if not visible:
-            raise ErrorWhatsAppWeb("WhatsApp Web no está vinculado en esta PC. Abre la interfaz y pulsa "
-                                   "'Vincular WhatsApp' (o pon whatsapp_web.visible: true).")
-        print(f"Escanea el código QR con tu celular: WhatsApp > Dispositivos vinculados > Vincular un "
-              f"dispositivo. Tienes {f'{espera_qr // 60} minutos' if espera_qr >= 120 else f'{espera_qr} segundos'}.", flush=True)
+    def _estado(self, pagina) -> str:
+        """'listo' (lista de chats), 'qr' (pide vincular), 'cerrada' o 'cargando'.
+        Nunca lanza: WhatsApp Web se recarga sola y en ese momento no hay página que consultar."""
         try:
-            pagina.wait_for_selector(self.sel["listo"], state="attached", timeout=espera_qr * 1000)
-        except Exception as e:
-            raise ErrorWhatsAppWeb("No se escaneó el código QR a tiempo.") from e
+            if pagina.is_closed():
+                return "cerrada"
+            if pagina.locator(self.sel["listo"]).count() and not pagina.locator(self.sel["qr"]).count():
+                return "listo"
+            if pagina.locator(self.sel["qr"]).count():
+                return "qr"
+        except Exception as e:                       # navegación en curso, contexto destruido, etc.
+            if "closed" in str(e).lower():
+                return "cerrada"
+        return "cargando"
+
+    def _esperar_sesion(self, pagina, visible: bool, espera_qr: int) -> None:
+        """Abre WhatsApp Web y espera la lista de chats; si pide QR, espera a que lo escaneen.
+        Se consulta el estado cada segundo (no un solo wait_for_selector) para aguantar las
+        recargas que WhatsApp Web hace sola, sobre todo la primera vez."""
+        pagina.goto(self.url, wait_until="domcontentloaded", timeout=60_000)
+        limite_carga = time.time() + 90
+        anterior, listo_seguidos, avisado = None, 0, False
+        limite_qr = None
+        while True:
+            estado = self._estado(pagina)
+            if estado != anterior:
+                print(f"  WhatsApp Web: {estado}", flush=True)
+                anterior = estado
+            if estado == "cerrada":
+                raise ErrorWhatsAppWeb("Se cerró la ventana de WhatsApp Web antes de terminar.")
+            if estado == "listo":
+                listo_seguidos += 1
+                if listo_seguidos >= 2:            # dos lecturas seguidas: ya cargó de verdad
+                    return
+            else:
+                listo_seguidos = 0
+            if estado == "qr":
+                if not visible:
+                    raise ErrorWhatsAppWeb("WhatsApp Web no está vinculado en esta PC. Abre la interfaz y pulsa "
+                                           "'Vincular WhatsApp' (o pon whatsapp_web.visible: true).")
+                if not avisado:
+                    plazo = f"{espera_qr // 60} minutos" if espera_qr >= 120 else f"{espera_qr} segundos"
+                    print("Escanea el código QR con tu celular: WhatsApp > Dispositivos vinculados > "
+                          f"Vincular un dispositivo. Tienes {plazo}.", flush=True)
+                    avisado, limite_qr = True, time.time() + espera_qr
+            if limite_qr and time.time() > limite_qr:
+                raise ErrorWhatsAppWeb("No se escaneó el código QR a tiempo. Vuelve a pulsar 'Vincular WhatsApp'.")
+            if not limite_qr and time.time() > limite_carga:
+                raise ErrorWhatsAppWeb("WhatsApp Web no terminó de cargar en 90 s (¿hay internet?).")
+            time.sleep(1)
 
     def _marcar_vinculado(self) -> None:
         self.marca.write_text(f"{datetime.now():%Y-%m-%d %H:%M:%S}\n", encoding="utf-8")
@@ -141,9 +176,11 @@ class WhatsAppWeb:
                 self._esperar_sesion(pagina, True, self.espera_qr)
                 self._marcar_vinculado()
                 print("WhatsApp Web vinculado. Ya puedes enviar los cortes.")
-                time.sleep(3)     # deja terminar la sincronización inicial
-            except Exception:
+                time.sleep(5)     # deja terminar la sincronización inicial
+            except Exception as e:
                 self._capturar(contexto)
+                print(f"Error al vincular: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}",
+                      flush=True)
                 raise
             finally:
                 contexto.close()

@@ -273,6 +273,8 @@ function render() {
   const app = document.getElementById("app");
   if (!localStorage.vinculado) {               // pide QR y "lo escanean" a los 1.5 s
     app.innerHTML = '<canvas aria-label="Scan this QR code to link a device!"></canvas>';
+    // la primera vez se recarga sola con el QR en pantalla (como WhatsApp Web real)
+    if (!sessionStorage.recargado) { sessionStorage.recargado = "1"; setTimeout(() => location.reload(), 600); return; }
     setTimeout(() => { localStorage.vinculado = "1"; render(); }, 1500); return;
   }
   app.innerHTML = `<div id="side"><div contenteditable="true" data-tab="3" id="buscar"></div>
