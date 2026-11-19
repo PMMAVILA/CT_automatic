@@ -117,10 +117,10 @@ def kpi(df: pd.DataFrame) -> Kpi:
 class Corte:
     corte: datetime
     campanas: list[str]
-    mes: dict[str, Kpi]                 # acumulado del mes, por campaña + "Total"
+    mes: dict[str, Kpi]                 # período del corte (mes, o el día si periodo="dia"), por campaña + "Total"
     hoy: dict[str, Kpi]                 # día del corte hasta la hora del corte
     ayer: dict[str, Kpi]                # ayer hasta la misma hora
-    mes_anterior: dict[str, Kpi]        # mes anterior completo (del historial)
+    mes_anterior: dict[str, Kpi]        # comparación: mes anterior completo, o ayer a la misma hora (periodo="dia")
     diario: pd.DataFrame                # por día y campaña: cumplidas, desperdiciadas, pct
     ranking: dict[str, pd.DataFrame]    # por campaña: agente, cumplidas, desperdiciadas, total, pct
     motivos: pd.DataFrame               # desperdiciadas por clase
@@ -133,6 +133,7 @@ class Corte:
     extra: dict = field(default_factory=dict)
     orden_campanas: list[str] = field(default_factory=list)  # todas las campañas (colores fijos)
     titulo: str = ""                    # nombre de la campaña si el corte es de una sola
+    periodo: str = "mes"                # "mes" = acumulado del mes · "dia" = avance del día
 
     @property
     def filas_kpi(self) -> list[str]:
@@ -154,9 +155,15 @@ def _tabla(df: pd.DataFrame, por: str | list[str]) -> pd.DataFrame:
 
 
 def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
-             historial: pd.DataFrame | None = None, solo: str | None = None) -> Corte:
+             historial: pd.DataFrame | None = None, solo: str | None = None,
+             periodo: str = "mes") -> Corte:
     """Indicadores del corte. Con solo='Clientes Premium' se calcula únicamente esa campaña
-    (el resto de la lógica es idéntica; los colores siguen el orden de 'campanas')."""
+    (el resto de la lógica es idéntica; los colores siguen el orden de 'campanas').
+    periodo="mes": acumulado del mes (comparado con el mes anterior).
+    periodo="dia": avance del día hasta la hora del corte (comparado con ayer a la misma hora);
+    rankings, supervisores, equipos y motivos se calculan solo con los registros de hoy."""
+    if periodo not in ("mes", "dia"):
+        raise ValueError(f"periodo debe ser 'mes' o 'dia', no '{periodo}'.")
     orden = list(campanas)
     if solo:
         if solo not in campanas:
@@ -177,16 +184,22 @@ def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
         prev_ini = (mes_ini - pd.Timedelta(days=1)).to_period("M").start_time
         prev = historial[(historial["dia_registro"] >= prev_ini) & (historial["dia_registro"] < mes_ini)]
 
+    base, comparativo = (hoy, ayer) if periodo == "dia" else (mes, prev)
+    if periodo == "dia":                 # avance por hora del día
+        diario = _tabla(hoy.assign(hora=hoy["fecha_hora"].dt.hour), ["hora", "campana"]).reset_index()
+    else:
+        diario = _tabla(mes, ["dia_registro", "campana"]).reset_index()
+
     ranking = {}
     for c in campanas:
-        r = _tabla(mes[mes["campana"] == c], "agente").reset_index()
+        r = _tabla(base[base["campana"] == c], "agente").reset_index()
         ranking[c] = r
 
-    supervisores = ranking_supervisores(mes)
-    equipos = (_tabla(mes, ["supervisor", "agente"]).reset_index() if "supervisor" in mes
+    supervisores = ranking_supervisores(base)
+    equipos = (_tabla(base, ["supervisor", "agente"]).reset_index() if "supervisor" in base
                else pd.DataFrame(columns=["supervisor", "agente", "cumplidas", "desperdiciadas", "total", "pct"]))
 
-    desp = mes[mes["oportunidad"] == DESPERDICIADA]
+    desp = base[base["oportunidad"] == DESPERDICIADA]
     motivos = desp["clase"].value_counts().rename("cantidad").to_frame()
     motivos["pct"] = motivos["cantidad"] / max(len(desp), 1)
     submotivos = desp["subclase"].value_counts().rename("cantidad").to_frame()
@@ -194,12 +207,12 @@ def calcular(df: pd.DataFrame, corte: datetime, campanas: list[str],
 
     return Corte(
         corte=corte, campanas=campanas,
-        mes=_por_campana(mes, campanas), hoy=_por_campana(hoy, campanas),
-        ayer=_por_campana(ayer, campanas), mes_anterior=_por_campana(prev, campanas),
-        diario=_tabla(mes, ["dia_registro", "campana"]).reset_index(),
+        mes=_por_campana(base, campanas), hoy=_por_campana(hoy, campanas),
+        ayer=_por_campana(ayer, campanas), mes_anterior=_por_campana(comparativo, campanas),
+        diario=diario,
         ranking=ranking, motivos=motivos, submotivos=submotivos, supervisores=supervisores, equipos=equipos,
         sin_campana=0 if solo else int((df["campana"] == "Otra").sum()),
-        orden_campanas=orden, titulo=solo or "",
+        orden_campanas=orden, titulo=solo or "", periodo=periodo,
     )
 
 
@@ -233,12 +246,20 @@ def equipo(c: Corte, supervisor: str) -> pd.DataFrame:
     return c.equipos[c.equipos["supervisor"] == supervisor].drop(columns="supervisor")
 
 
+def equipo_completo(c: Corte, supervisor: str) -> pd.DataFrame:
+    """TODOS los asesores de un supervisor, de mayor a menor % de aprovechamiento (empate: más
+    cumplidas). Los que no tienen oportunidades (sin %) van al final."""
+    e = equipo(c, supervisor).copy()
+    e["_pct"] = e["pct"].astype(float).fillna(-1)
+    return e.sort_values(["_pct", "cumplidas"], ascending=False).drop(columns="_pct").reset_index(drop=True)
+
+
 def detalle_equipos(c: Corte) -> pd.DataFrame:
     """Todos los asesores agrupados por supervisor, en el orden del ranking de
-    supervisores y dentro de cada equipo por cumplidas y %. Para el CSV."""
+    supervisores y dentro de cada equipo por % de aprovechamiento. Para el CSV y la interfaz."""
     filas = []
     for s in c.supervisores.itertuples():
-        e = equipo(c, s.supervisor).sort_values(["cumplidas", "pct"], ascending=False)
+        e = equipo_completo(c, s.supervisor)
         for puesto, f in enumerate(e.itertuples(), 1):
             filas.append({"supervisor": s.supervisor if s.supervisor == SIN_SUPERVISOR
                           else nombre_legible(s.supervisor),
@@ -267,49 +288,61 @@ def delta_pp(actual: float | None, previo: float | None) -> str:
     return f"{flecha} {d:+.1f} pp"
 
 
+def detalle_kpi(cumplidas: int, desperdiciadas: int, total: int | None = None) -> str:
+    """'✅ 26 aprov. | ❌ 51 desp. | 77 total' (aprovechadas, desperdiciadas y total)."""
+    total = cumplidas + desperdiciadas if total is None else total
+    return f"✅ {cumplidas:,} aprov. | ❌ {desperdiciadas:,} desp. | {total:,} total"
+
+
 def armar_texto(c: Corte, top: int = 5, top_motivos: int = 3) -> str:
     hora = f"{c.corte:%H:%M}"
     titulo = f" — {c.titulo}" if c.titulo else ""
-    L = [f"📊 *OPORTUNIDADES MDY{titulo} — Corte {c.corte:%d/%m} {hora}*", ""]
-
-    L.append(f"*Acumulado {MESES[c.corte.month - 1]}* (al {c.corte:%d/%m} {hora})")
+    dia = c.periodo == "dia"
+    if dia:
+        L = [f"📊 *AVANCE DEL DÍA{titulo} — {c.corte:%d/%m} hasta las {hora}*", ""]
+        L.append(f"*Hoy {c.corte:%d/%m} hasta las {hora}*")
+    else:
+        L = [f"📊 *OPORTUNIDADES MDY{titulo} — Corte {c.corte:%d/%m} {hora}*", ""]
+        L.append(f"*Acumulado {MESES[c.corte.month - 1]}* (al {c.corte:%d/%m} {hora})")
+    comparado = "vs ayer a esta hora" if dia else "vs mes ant."
     for nombre in c.filas_kpi:
         k, p = c.mes[nombre], c.mes_anterior[nombre]
         vs = delta_pp(k.pct, p.pct)
-        L.append(f"• *{nombre}*: {k.total:,} int. | ✅ {k.cumplidas:,} | ❌ {k.desperdiciadas:,}"
-                 f" | *{pct(k.pct)}*" + (f"  ({vs} vs mes ant.)" if vs else ""))
+        L.append(f"• *{nombre}*: *{pct(k.pct)}* — {detalle_kpi(k.cumplidas, k.desperdiciadas, k.total)}"
+                 + (f"  ({vs} {comparado}" + (f", ayer {pct(p.pct)}" if dia else "") + ")" if vs else ""))
 
-    L += ["", f"*Hoy {c.corte:%d/%m} hasta las {hora}*"]
-    for nombre in c.filas_kpi:
-        k, a = c.hoy[nombre], c.ayer[nombre]
-        vs = delta_pp(k.pct, a.pct)
-        L.append(f"• {nombre}: {k.total:,} int. | ✅ {k.cumplidas:,} | *{pct(k.pct)}*"
-                 + (f"  (ayer a esta hora {pct(a.pct)} {vs})" if vs else ""))
+    if not dia:
+        L += ["", f"*Hoy {c.corte:%d/%m} hasta las {hora}*"]
+        for nombre in c.filas_kpi:
+            k, a = c.hoy[nombre], c.ayer[nombre]
+            vs = delta_pp(k.pct, a.pct)
+            L.append(f"• {nombre}: *{pct(k.pct)}* — ✅ {k.cumplidas:,} | ❌ {k.desperdiciadas:,} | {k.total:,} total"
+                     + (f"  (ayer a esta hora {pct(a.pct)} {vs})" if vs else ""))
 
+    de = " de hoy" if dia else ""
     for nombre in c.campanas:
         r = c.ranking[nombre]
         if r.empty:
             continue
         mejores, peores = mejores_y_peores(r, top)
-        L += ["", f"🏆 *Top {top} cumplidas — {nombre}*"]
-        L += [f"{i}. {nombre_legible(f.agente)} — {f.cumplidas} ({pct(f.pct)})"
-              for i, f in enumerate(mejores.itertuples(), 1)]
-        L += [f"⚠️ *Top {top} desperdicio — {nombre}*"]
-        L += [f"{i}. {nombre_legible(f.agente)} — {f.desperdiciadas} ({pct(f.pct)})"
-              for i, f in enumerate(peores.itertuples(), 1)]
+        fila = lambda i, f: (f"{i}. {nombre_legible(f.agente)} — *{pct(f.pct)}* "
+                             f"(✅ {f.cumplidas} | ❌ {f.desperdiciadas} | {f.total} tot.)")
+        L += ["", f"🏆 *Top {top} cumplidas{de} — {nombre}*"]
+        L += [fila(i, f) for i, f in enumerate(mejores.itertuples(), 1)]
+        L += [f"⚠️ *Top {top} desperdicio{de} — {nombre}*"]
+        L += [fila(i, f) for i, f in enumerate(peores.itertuples(), 1)]
 
     s = c.supervisores
     if not s.empty and not s["supervisor"].eq(SIN_SUPERVISOR).all():
-        L += ["", "👥 *Ranking por supervisor (% aprovechamiento del mes)*"]
+        L += ["", f"👥 *Ranking por supervisor (% aprovechamiento {'de hoy' if dia else 'del mes'})*"]
         for i, f in enumerate(s.itertuples(), 1):
-            base = f.cumplidas + f.desperdiciadas
             sin = f.supervisor == SIN_SUPERVISOR                       # va último y sin número
             marca, quien = ("•", SIN_SUPERVISOR) if sin else (f"{i}.", nombre_legible(f.supervisor))
-            L.append(f"{marca} {quien} ({f.campana}) — *{pct(f.pct)}*"
-                     f" ({f.cumplidas:,}/{base:,} · {f.asesores} as.)")
+            L.append(f"{marca} {quien} ({f.campana}) — *{pct(f.pct)}* "
+                     f"(✅ {f.cumplidas:,} | ❌ {f.desperdiciadas:,} | {f.total:,} tot. · {f.asesores} as.)")
 
     if not c.motivos.empty:
-        L += ["", "🔎 *Principales motivos de desperdicio*"]
+        L += ["", f"🔎 *Principales motivos de desperdicio{de}*"]
         L += [f"{i}. {clase.title()} — {int(f.cantidad):,} ({f.pct:.0%})"
               for i, (clase, f) in enumerate(c.motivos.head(top_motivos).iterrows(), 1)]
     if c.sin_campana:
@@ -321,4 +354,5 @@ def resumen_corto(c: Corte) -> str:
     """Una línea para la variable {{1}} de una plantilla de WhatsApp."""
     partes = [f"{n}: {pct(c.mes[n].pct)} ({c.mes[n].cumplidas}/{c.mes[n].cumplidas + c.mes[n].desperdiciadas})"
               for n in c.filas_kpi]
-    return f"Corte {c.corte:%d/%m %H:%M}{' · ' + c.titulo if c.titulo else ''} · " + " · ".join(partes)
+    tipo = "Avance del día" if c.periodo == "dia" else "Corte"
+    return f"{tipo} {c.corte:%d/%m %H:%M}{' · ' + c.titulo if c.titulo else ''} · " + " · ".join(partes)

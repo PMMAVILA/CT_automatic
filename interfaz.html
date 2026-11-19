@@ -117,6 +117,18 @@ textarea { min-height: 70px; resize: vertical; }
   padding: 10px 16px; border-radius: 10px; opacity: 0; transition: .2s; pointer-events: none; z-index: 20; max-width: 90vw; }
 .toast.ver { opacity: 1; transform: translateX(-50%); }
 .oculto { display: none !important; }
+.equipo { margin-bottom: 22px; }
+.equipo h3 { margin: 0 0 2px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.equipo h3 .marca-color { width: 6px; height: 18px; border-radius: 2px; display: inline-block; }
+.equipo .resumen { color: var(--texto-2); font-size: 12.5px; margin-bottom: 8px; }
+table.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tabla th { text-align: left; color: var(--texto-3); font-weight: 600; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--borde); }
+.tabla td { padding: 6px 8px; border-bottom: 1px solid var(--borde); }
+.tabla tr:nth-child(even) td { background: var(--fondo); }
+.tabla .num { text-align: right; font-variant-numeric: tabular-nums; }
+.tabla .bueno { color: var(--bueno); } .tabla .malo { color: var(--critico); }
+.barra-pct { display: inline-block; height: 8px; border-radius: 4px; background: var(--acento); vertical-align: middle; margin-right: 8px; }
+.envoltura-tabla { overflow-x: auto; }
 .tarea { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .tarea input { width: 80px; }
 </style>
@@ -131,6 +143,7 @@ textarea { min-height: 70px; resize: vertical; }
     <nav>
       <button data-vista="inicio" class="activo">Inicio</button>
       <button data-vista="config">Configuración</button>
+      <button data-vista="asesores">Asesores</button>
       <button data-vista="registro">Registro</button>
     </nav>
     <button class="salir" id="salir" title="Cerrar el programa">Cerrar</button>
@@ -159,6 +172,10 @@ textarea { min-height: 70px; resize: vertical; }
         <div class="tarjeta">
           <h2>Enviar el corte</h2>
           <p class="sub" id="sub-enviar">Busca el correo más reciente, arma el corte y lo envía por WhatsApp.</p>
+          <div class="campo opciones" style="margin-bottom:12px" id="tipos">
+            <label class="opcion"><input type="radio" name="tipo" value="acumulado" checked><span>Acumulado del mes<small>Indicadores del mes hasta la hora del corte, vs. el mes anterior.</small></span></label>
+            <label class="opcion"><input type="radio" name="tipo" value="dia"><span>Avance del día<small>Solo lo de hoy hasta la hora del corte, vs. ayer a la misma hora.</small></span></label>
+          </div>
           <div class="fila">
             <button class="btn primario grande" data-accion="ejecutar" id="btn-ejecutar">Buscar correo y enviar prueba</button>
             <button class="btn" data-accion="generar" title="Arma el corte y las imágenes sin enviar nada">Generar sin enviar</button>
@@ -193,6 +210,7 @@ textarea { min-height: 70px; resize: vertical; }
             <button class="btn peligro" id="btn-desprogramar">Quitar</button>
           </div>
           <p class="ayuda" id="ayuda-tarea"></p>
+          <p class="ayuda" id="resumen-prog"></p>
         </div>
       </div>
 
@@ -285,11 +303,40 @@ textarea { min-height: 70px; resize: vertical; }
           <p class="ayuda">Un número con código de país o (con Mi WhatsApp) el nombre exacto de un chat o grupo. En <b>Campaña</b> eliges qué recibe: <b>Todas</b> (el corte completo) o solo una campaña (sus indicadores, rankings, supervisores y motivos).</p></div>
       </div>
 
+      <div class="tarjeta">
+        <h2>Programación de cortes</h2>
+        <p class="sub">Qué corte envía la tarea programada según la hora (programa la tarea en Inicio › Envío automático).</p>
+        <div class="campo"><label class="interruptor"><input type="checkbox" id="prog_activa" name="prog_activa"> Usar la programación</label>
+          <p class="ayuda">Si está apagada, cada corte nuevo se envía como acumulado del mes (a cualquier hora).</p></div>
+        <div class="dos">
+          <div class="campo"><label for="prog_acumulado">Acumulado del mes, a partir de</label><input type="time" id="prog_acumulado" name="prog_acumulado" value="08:00">
+            <p class="ayuda">El primer envío del día desde esta hora es el acumulado del mes (una vez por día).</p></div>
+          <div class="campo"><label>Avance del día, entre</label>
+            <div class="fila"><input type="time" id="prog_desde" name="prog_desde" value="09:00" style="flex:1"><span>y</span><input type="time" id="prog_hasta" name="prog_hasta" value="22:00" style="flex:1"></div>
+            <p class="ayuda">En ese horario cada corte nuevo se envía como avance del día. Fuera de él no se envía nada.</p></div>
+        </div>
+      </div>
+
       <div class="pie-form">
         <button class="btn primario" type="submit">Guardar configuración</button>
         <span class="ayuda" id="ruta-config"></span>
       </div>
     </form>
+  </section>
+
+  <!-- ============================================================ ASESORES -->
+  <section class="vista" id="v-asesores">
+    <div class="tarjeta">
+      <div class="fila" style="justify-content:space-between">
+        <div><h2>Asesores por supervisor</h2><p class="sub" style="margin:0" id="sub-asesores">Todos los asesores de cada supervisor del último corte generado.</p></div>
+        <div class="fila">
+          <select id="filtro-campana" aria-label="Campaña" style="width:auto"><option value="">Todas las campañas</option></select>
+          <input type="text" id="buscar-asesor" placeholder="Buscar asesor o supervisor" style="width:220px">
+          <a class="btn" id="btn-csv-asesores">Descargar CSV</a>
+        </div>
+      </div>
+      <div id="tablas-asesores" style="margin-top:14px"></div>
+    </div>
   </section>
 
   <!-- ============================================================ REGISTRO -->
@@ -327,6 +374,7 @@ const img = ruta => `/img/${ruta.split("/").map(encodeURIComponent).join("/")}?t
 const base = ruta => ruta.split("/").pop();
 const nDest = () => estado.config.destinatarios.length;
 let version = "Todas";
+const nombreImagen = n => NOMBRES[n] || (n.startsWith("corte_equipo_") ? "Equipo " + n.slice(13, 15) : n);
 const NOMBRES = { "corte_resumen.png": "Resumen", "corte_ranking.png": "Ranking", "corte_supervisores.png": "Supervisores", "corte_equipos.png": "Asesores por supervisor" };
 
 // ------------------------------------------------------------ navegación
@@ -334,6 +382,7 @@ $$("nav button").forEach(b => b.onclick = () => {
   $$("nav button").forEach(x => x.classList.toggle("activo", x === b));
   $$(".vista").forEach(v => v.classList.toggle("activa", v.id === "v-" + b.dataset.vista));
   if (b.dataset.vista === "registro") cargarLog();
+  if (b.dataset.vista === "asesores") cargarAsesores();
   if (b.dataset.vista === "config") llenarConfig();
 });
 function irA(vista) { $(`nav button[data-vista="${vista}"]`).click(); }
@@ -361,13 +410,17 @@ async function refrescar() {
   if (p) {
     const grupos = Object.entries(p.grupos || {}), total = grupos.reduce((a, [, d]) => a + d.length, 0) || nDest();
     const detalle = grupos.length ? " · " + grupos.map(([v, d]) => `${v === "Todas" ? "todas las campañas" : v}: ${d.length}`).join(", ") : "";
-    $("#pend-detalle").textContent = `Corte del ${fecha(p.corte)} · prueba enviada el ${fecha(p.creado)} a ${c.numero_prueba}. Revisa tu WhatsApp y confirma para enviarlo a ${total} destinatario(s)${detalle}.`;
+    $("#pend-detalle").textContent = `${p.tipo === "dia" ? "Avance del día" : "Acumulado del mes"} · corte del ${fecha(p.corte)} · prueba enviada el ${fecha(p.creado)} a ${c.numero_prueba}. Revisa tu WhatsApp y confirma para enviarlo a ${total} destinatario(s)${detalle}.`;
     $("#btn-confirmar").textContent = `Confirmar y enviar a ${total}`;
   } else if (vistaPrev === "pendiente") vistaPrev = "ultimo";
   // tarea programada
   const chip = $("#chip-tarea");
   if (estado.tarea === null) { chip.className = "chip no"; chip.innerHTML = '<span class="punto"></span>Solo en Windows'; }
   else { chip.className = "chip " + (estado.tarea ? "si" : "no"); chip.innerHTML = `<span class="punto"></span>${estado.tarea ? "Programado" : "No programado"}`; }
+  const pg = estado.programacion;
+  $("#resumen-prog").textContent = pg.activa
+    ? `Programación: acumulado del mes desde las ${pg.acumulado} (1 vez por día${pg.ultimo_acumulado ? ", último: " + pg.ultimo_acumulado : ""}); avance del día de ${pg.dia_desde} a ${pg.dia_hasta}. Ahora tocaría: ${pg.ahora === "dia" ? "avance del día" : pg.ahora === "acumulado" ? "acumulado del mes" : "nada (fuera de horario)"}.`
+    : "Sin programación: cada corte nuevo se envía como acumulado del mes.";
   $("#ayuda-tarea").textContent = c.confirmar ? "Con la confirmación activada, cada corte nuevo te llegará de prueba y quedará esperando aquí (o en CONFIRMAR_ENVIO.bat)." : "";
   pintarChecklist(); pintarPreview();
   $("#ruta-config").textContent = "Se guarda en " + estado.carpeta;
@@ -398,7 +451,7 @@ function pintarPreview() {
   const pend = vistaPrev === "pendiente" && estado.pendiente;
   const variantes = (pend ? estado.pendiente.variantes : estado.ultimo.variantes) || [];
   const sub = pend ? "Lo que recibirán los destinatarios al confirmar (cada uno su versión)."
-    : estado.ultimo.fecha ? `Generado el ${estado.ultimo.fecha}.` : "Todavía no se generó ningún corte.";
+    : estado.ultimo.fecha ? `${estado.ultimo.tipo === "dia" ? "Avance del día" : "Acumulado del mes"} · generado el ${estado.ultimo.fecha}.` : "Todavía no se generó ningún corte.";
   $("#sub-preview").textContent = sub;
   if (!variantes.some(v => v.nombre === version)) version = variantes.length ? variantes[0].nombre : "Todas";
   const grupos = pend ? (estado.pendiente.grupos || {}) : null;
@@ -410,7 +463,7 @@ function pintarPreview() {
   const v = variantes.find(x => x.nombre === version);
   if (!v || !v.texto) { $("#preview").innerHTML = `<div class="nada">Aún no hay un corte.<br>Pulsa <b>Generar sin enviar</b> para verlo aquí.</div>`; return; }
   $("#preview").innerHTML = `<div class="telefono"><div class="burbuja">${wa(v.texto)}</div></div>
-    <div class="miniaturas">${v.imagenes.map(r => `<div><a href="${img(r)}" target="_blank" rel="noopener" title="Abrir en grande"><img src="${img(r)}" alt="${esc(NOMBRES[base(r)] || base(r))}" loading="lazy"></a><span>${esc(NOMBRES[base(r)] || base(r))}</span></div>`).join("")}</div>
+    <div class="miniaturas">${v.imagenes.map(r => `<div><a href="${img(r)}" target="_blank" rel="noopener" title="Abrir en grande"><img src="${img(r)}" alt="${esc(nombreImagen(base(r)))}" loading="lazy"></a><span>${esc(nombreImagen(base(r)))}</span></div>`).join("")}</div>
     ${!pend && estado.ultimo.csv ? `<p class="ayuda" style="margin-top:12px"><a class="enlace" href="/csv?t=${TOKEN}">Descargar asesores por supervisor (CSV para Excel)</a></p>` : ""}`;
 }
 
@@ -424,7 +477,8 @@ const CONFIRMAR = { confirmar: () => `¿Enviar el corte a los destinatarios (cad
 
 async function accion(nombre, extra = {}) {
   if (CONFIRMAR[nombre] && !confirm(CONFIRMAR[nombre]())) return;
-  try { await api("/api/accion", { accion: nombre, ...extra }); }
+  const tipoSel = (document.querySelector("input[name=tipo]:checked") || {}).value || "acumulado";
+  try { await api("/api/accion", { accion: nombre, tipo: tipoSel, ...extra }); }
   catch (e) { toast(e.message); return; }
   ultimaAccion = nombre; desde = 0; $("#consola").innerHTML = ""; bloquear(true);
   $("#estado-trabajo").innerHTML = `<span class="giro"></span>${TITULOS[nombre] || nombre}…`;
@@ -473,6 +527,9 @@ function llenarConfig() {
   $("#ayuda-password").textContent = c.password ? "Ya hay una contraseña guardada." : "Se guarda en credenciales.env.";
   $("#ayuda-personal").textContent = c.personal_existe ? "✓ Encontrado." : "✕ No se encontró ese archivo.";
   mostrarOrigen(); mostrarMetodo();
+  const pg = estado.programacion;
+  f.prog_activa.checked = pg.activa; f.prog_acumulado.value = pg.acumulado;
+  f.prog_desde.value = pg.dia_desde; f.prog_hasta.value = pg.dia_hasta;
 }
 function agregarDest(d = { destino: "", campana: "Todas" }) {
   const fila = document.createElement("div"); fila.className = "dest";
@@ -502,12 +559,55 @@ $("#form-config").onsubmit = async ev => {
   const f = ev.target, datos = Object.fromEntries(new FormData(f));
   datos.confirmar = f.confirmar.checked;
   datos.visible = f.visible.checked;
+  datos.programacion = { activa: f.prog_activa.checked, acumulado: f.prog_acumulado.value,
+                         dia_desde: f.prog_desde.value, dia_hasta: f.prog_hasta.value };
+  for (const k of ["prog_activa", "prog_acumulado", "prog_desde", "prog_hasta"]) delete datos[k];
   delete datos.dest; delete datos.campana_dest;
   datos.destinatarios = $$("#lista-dest .dest").map(r => ({ destino: r.querySelector("input").value.trim(),
     campana: r.querySelector("select").value })).filter(d => d.destino);
   try { await api("/api/config", datos); toast("Configuración guardada"); await refrescar(); llenarConfig(); }
   catch (e) { toast("No se pudo guardar: " + e.message); }
 };
+
+// ------------------------------------------------------------ asesores por supervisor
+let asesores = [];
+async function cargarAsesores() {
+  const r = await api("/api/asesores").catch(() => ({ filas: [] }));
+  asesores = r.filas || [];
+  $("#sub-asesores").textContent = asesores.length
+    ? `Todos los asesores de cada supervisor · ${r.tipo === "dia" ? "avance del día" : "acumulado del mes"} del último corte generado (${estado && estado.ultimo.fecha || ""}).`
+    : "Todavía no hay datos: pulsa «Generar sin enviar» en Inicio.";
+  const camps = [...new Set(asesores.map(a => a.campana))];
+  const sel = $("#filtro-campana"), actual = sel.value;
+  sel.innerHTML = '<option value="">Todas las campañas</option>' + camps.map(c => `<option ${c === actual ? "selected" : ""}>${esc(c)}</option>`).join("");
+  $("#btn-csv-asesores").href = `/csv?t=${TOKEN}`;
+  pintarAsesores();
+}
+function pintarAsesores() {
+  const camp = $("#filtro-campana").value, q = $("#buscar-asesor").value.trim().toLowerCase();
+  const num = v => Number(String(v || "0").replace(",", "."));
+  const grupos = new Map();
+  for (const a of asesores) {
+    if (camp && a.campana !== camp) continue;
+    if (q && !(a.asesor.toLowerCase().includes(q) || a.supervisor.toLowerCase().includes(q))) continue;
+    if (!grupos.has(a.supervisor)) grupos.set(a.supervisor, []);
+    grupos.get(a.supervisor).push(a);
+  }
+  const color = c => (estado && estado.config.campanas.indexOf(c) === 1) ? "#eb6834" : "#2a78d6";
+  $("#tablas-asesores").innerHTML = grupos.size ? [...grupos].map(([sup, filas]) => {
+    const ap = filas.reduce((s, a) => s + num(a.cumplidas), 0), de = filas.reduce((s, a) => s + num(a.desperdiciadas), 0);
+    const tot = filas.reduce((s, a) => s + num(a.total), 0), pctEq = ap + de ? (ap * 100 / (ap + de)).toFixed(1) + "%" : "—";
+    return `<div class="equipo"><h3><span class="marca-color" style="background:${color(filas[0].campana)}"></span>${esc(sup)}</h3>
+      <div class="resumen">${esc(filas[0].campana)} · ${filas.length} asesores · equipo: <b>${pctEq}</b> (${ap} aprovechadas · ${de} desperdiciadas · ${tot} total)</div>
+      <div class="envoltura-tabla"><table class="tabla"><thead><tr><th>#</th><th>Asesor</th><th class="num">Aprovechadas</th><th class="num">Desperdiciadas</th><th class="num">Total</th><th class="num">% aprovechamiento</th></tr></thead><tbody>
+      ${filas.map((a, i) => { const p = a.pct_aprovechamiento === "" ? null : num(a.pct_aprovechamiento);
+        return `<tr><td>${i + 1}</td><td>${esc(a.asesor)}</td><td class="num bueno">${esc(a.cumplidas)}</td><td class="num malo">${esc(a.desperdiciadas)}</td><td class="num">${esc(a.total)}</td>
+        <td class="num">${p === null ? "—" : `<span class="barra-pct" style="width:${Math.round(p * 0.6)}px;background:${color(a.campana)}"></span><b>${p.toFixed(1)}%</b>`}</td></tr>`; }).join("")}
+      </tbody></table></div></div>`;
+  }).join("") : '<div class="nada">No hay asesores para mostrar.</div>';
+}
+$("#filtro-campana").onchange = pintarAsesores;
+$("#buscar-asesor").oninput = pintarAsesores;
 
 // ------------------------------------------------------------ registro y salida
 async function cargarLog() {

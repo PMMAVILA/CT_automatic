@@ -43,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.7.6"
+__version__ = "1.8.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -52,6 +52,9 @@ BASE = Path(sys.executable).resolve().parent if CONGELADO else Path(__file__).re
 RECURSOS = Path(getattr(sys, "_MEIPASS", BASE))
 ESTADO = BASE / "procesados.json"   # Message-IDs ya enviados, para no repetir
 PENDIENTE = BASE / "pendiente"      # corte enviado de prueba, esperando confirmación
+ENVIOS = BASE / "envios.json"       # último acumulado enviado y avance de envíos a medias
+TIPOS = {"acumulado": "mes", "dia": "dia"}   # tipo de corte → período que se calcula
+NOMBRE_TIPO = {"acumulado": "Acumulado del mes", "dia": "Avance del día"}
 
 
 # ----------------------------------------------------------------- utilidades
@@ -82,6 +85,33 @@ def leer_estado() -> set[str]:
         return set(json.loads(ESTADO.read_text()))
     except (FileNotFoundError, ValueError):
         return set()
+
+
+def clave_proc(msg_id: str, tipo: str) -> str:
+    """Un mismo correo puede enviarse como acumulado y como avance del día: se registra por tipo."""
+    return f"{msg_id}#{tipo}"
+
+
+def ya_procesado(msg_id: str, tipo: str, procesados: set[str]) -> bool:
+    # registros de versiones anteriores (sin '#tipo') eran siempre el acumulado
+    return clave_proc(msg_id, tipo) in procesados or (tipo == "acumulado" and msg_id in procesados)
+
+
+def leer_envios() -> dict:
+    try:
+        return json.loads(ENVIOS.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def guardar_envios(datos: dict) -> None:
+    ENVIOS.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def registrar_envio(msg_id: str, tipo: str) -> None:
+    guardar_estado(leer_estado() | {clave_proc(msg_id, tipo)})
+    if tipo == "acumulado":                      # el acumulado va una vez por día
+        guardar_envios({**leer_envios(), "acumulado": f"{datetime.now():%Y-%m-%d}"})
 
 
 def guardar_estado(ids: set[str]) -> None:
@@ -322,9 +352,10 @@ def _guardar_adjunto(msg, salida: Path, extensiones: tuple[str, ...]) -> Path | 
     return None
 
 
-def descargar_adjunto(cfg: dict, salida: Path, eml: Path | None = None) -> tuple[Path, str, str] | None:
-    """Devuelve (ruta_excel, message_id, asunto) del correo más reciente no procesado.
-    El corte pendiente de confirmación cuenta como procesado (su prueba ya se envió)."""
+def descargar_adjunto(cfg: dict, salida: Path, eml: Path | None = None,
+                      tipo: str = "acumulado") -> tuple[Path, str, str] | None:
+    """Devuelve (ruta_excel, message_id, asunto) del correo más reciente no procesado para este
+    tipo de corte. El corte pendiente de confirmación cuenta como procesado (su prueba ya salió)."""
     c = cfg["correo"]
     extensiones = tuple(e.lower() for e in c.get("extensiones", [".xlsx", ".xls"]))
     if eml:
@@ -336,10 +367,10 @@ def descargar_adjunto(cfg: dict, salida: Path, eml: Path | None = None) -> tuple
 
     procesados = set() if eml else leer_estado()
     if not eml and (p := leer_pendiente()):
-        procesados.add(p["msg_id"])
+        procesados.add(clave_proc(p["msg_id"], p.get("tipo", "acumulado")))
     for msg in mensajes:
         msg_id = msg.get("Message-ID") or decodificar(msg["Subject"])
-        if msg_id in procesados:
+        if ya_procesado(msg_id, tipo, procesados):
             return None                                  # el más reciente ya se envió
         if adjunto := _guardar_adjunto(msg, salida, extensiones):
             return adjunto, msg_id, decodificar(msg["Subject"])
@@ -387,10 +418,21 @@ class WhatsApp:
                 self._post({**base, "type": "image", "image": {"id": media_id}})
             print(f"Enviado a {numero}")
 
-    def enviar_lotes(self, lotes) -> None:
-        """lotes = [(texto, corto, imagenes, destinos), ...]: cada grupo recibe su versión."""
+    def enviar_lotes(self, lotes, omitir: set[str] | None = None, progreso=None) -> None:
+        """lotes = [(texto, corto, imagenes, destinos), ...]: cada grupo recibe su versión.
+        omitir/progreso: claves '<lote>|<destino>|texto|imagenes' ya enviadas (para reintentos)."""
+        import whatsapp_web
+        omitir = omitir or set()
         for texto, corto, imagenes, destinos in lotes:
-            self.enviar(texto, corto, imagenes, destinos)
+            for d in destinos:
+                base = f"{whatsapp_web.clave_lote(texto)}|{d}"
+                if f"{base}|texto" in omitir and (not imagenes or f"{base}|imagenes" in omitir):
+                    continue
+                self.enviar(texto, corto, imagenes, [d])
+                if progreso:
+                    progreso(f"{base}|texto")
+                    if imagenes:
+                        progreso(f"{base}|imagenes")
 
 
 def cliente_whatsapp(cfg: dict):
@@ -399,6 +441,52 @@ def cliente_whatsapp(cfg: dict):
         return WhatsApp(cfg)
     import whatsapp_web
     return whatsapp_web.WhatsAppWeb(cfg, BASE)
+
+
+# ------------------------------------------------------------- programación de envíos
+def decidir_tipo(cfg: dict, ahora: datetime | None = None) -> str | None:
+    """Qué corte toca enviar ahora según config 'programacion':
+      - acumulado: desde la hora 'acumulado' (p. ej. 08:00), el primer envío del día es el
+        acumulado del mes (una vez por día);
+      - dia: entre 'dia_desde' y 'dia_hasta', cada corte nuevo va como avance del día;
+      - fuera de esos horarios → None (no se envía nada).
+    Sin programación activa siempre es el acumulado (como antes)."""
+    prog = cfg.get("programacion") or {}
+    if not prog.get("activa"):
+        return "acumulado"
+    ahora = ahora or datetime.now()
+    hora, hoy = f"{ahora:%H:%M}", f"{ahora:%Y-%m-%d}"
+    acum = str(prog.get("acumulado") or "").strip()
+    if acum and hora >= acum.zfill(5) and leer_envios().get("acumulado") != hoy:
+        return "acumulado"
+    desde, hasta = str(prog.get("dia_desde") or "00:00").zfill(5), str(prog.get("dia_hasta") or "23:59").zfill(5)
+    if desde <= hora <= hasta:
+        return "dia"
+    return None
+
+
+def _enviar_con_avance(cfg: dict, lotes, clave: str) -> None:
+    """Envía los lotes guardando qué parte (texto / imágenes) ya salió a cada destinatario:
+    si algo falla y se reintenta, no se repite lo ya enviado."""
+    envios = leer_envios()
+    hechos = set((envios.get("parciales") or {}).get(clave, []))
+
+    def progreso(parte: str) -> None:
+        hechos.add(parte)
+        datos = leer_envios()
+        datos.setdefault("parciales", {})[clave] = sorted(hechos)
+        guardar_envios(datos)
+
+    if hechos:
+        print(f"  Reintento: se omite lo que ya se había enviado ({len(hechos)} parte(s)).")
+    try:
+        cliente_whatsapp(cfg).enviar_lotes(lotes, omitir=hechos, progreso=progreso)
+    except Exception:
+        print("  Lo que sí se envió quedó registrado: al reintentar no se repite.")
+        raise
+    datos = leer_envios()
+    (datos.get("parciales") or {}).pop(clave, None)
+    guardar_envios(datos)
 
 
 # ------------------------------------------------------ versiones por campaña
@@ -433,10 +521,13 @@ def destinos_por_variante(cfg: dict) -> dict[str, list[str]]:
 
 
 def armar_variante(df, momento, campanas: list[str], historial, carpeta: Path, r: dict,
-                   solo: str | None = None) -> dict:
-    """Texto, resumen e imágenes de una versión del corte (todas las campañas o una sola)."""
+                   solo: str | None = None, periodo: str = "mes") -> dict:
+    """Texto, resumen e imágenes de una versión del corte (todas las campañas o una sola;
+    acumulado del mes o avance del día)."""
     carpeta.mkdir(parents=True, exist_ok=True)
-    corte = op.calcular(df, momento, campanas, historial, solo=solo)
+    for viejo in carpeta.glob("corte_*.png"):        # no mezclar imágenes de un corte anterior
+        viejo.unlink()
+    corte = op.calcular(df, momento, campanas, historial, solo=solo, periodo=periodo)
     top, top_m = r.get("top", 5), r.get("top_motivos", 3)
     texto = op.armar_texto(corte, top, top_m)
     imagenes = []
@@ -445,7 +536,10 @@ def armar_variante(df, momento, campanas: list[str], historial, carpeta: Path, r
                     graficos.imagen_ranking(corte, carpeta / "corte_ranking.png", top)]
         if sup := graficos.imagen_supervisores(corte, carpeta / "corte_supervisores.png"):
             imagenes.append(sup)
-        if eq := graficos.imagen_equipos(corte, carpeta / "corte_equipos.png", top):
+        modo = str(r.get("equipos", "completo")).lower()   # completo | top | no
+        if modo == "completo":
+            imagenes += graficos.imagenes_equipos_completos(corte, carpeta)
+        elif modo == "top" and (eq := graficos.imagen_equipos(corte, carpeta / "corte_equipos.png", top)):
             imagenes.append(eq)
     (carpeta / "corte.txt").write_text(texto, encoding="utf-8")
     return {"corte": corte, "texto": texto, "corto": op.resumen_corto(corte), "imagenes": imagenes}
@@ -491,13 +585,13 @@ def guardar_pendiente(datos: dict, variantes: dict, grupos: dict[str, list[str]]
 
 def _cerrar_pendiente(p: dict) -> None:
     if p.get("registrar"):
-        guardar_estado(leer_estado() | {p["msg_id"]})
+        registrar_envio(p["msg_id"], p.get("tipo", "acumulado"))
     shutil.rmtree(PENDIENTE, ignore_errors=True)
 
 
-def texto_de_prueba(texto: str, n_destinatarios: int, variante: str = TODAS) -> str:
+def texto_de_prueba(texto: str, n_destinatarios: int, variante: str = TODAS, tipo: str = "acumulado") -> str:
     version = "todas las campañas" if variante == TODAS else f"solo {variante}"
-    aviso = (f"🧪 *ENVÍO DE PRUEBA* ({version}) — aún no se envió a nadie más.\n"
+    aviso = (f"🧪 *ENVÍO DE PRUEBA* ({NOMBRE_TIPO.get(tipo, tipo)} · {version}) — aún no se envió a nadie más.\n"
              f"Si está bien, confírmalo en la PC (en la interfaz o con CONFIRMAR_ENVIO.bat) y se enviará "
              f"a {n_destinatarios} destinatario(s).\n\n")
     return aviso + texto
@@ -508,9 +602,12 @@ def enviar_prueba(cfg: dict, variantes: dict, grupos: dict[str, list[str]], dato
     if not numero:
         sys.exit("Falta whatsapp.numero_prueba en config.yaml (o pon whatsapp.confirmar: false).")
     guardar_pendiente(datos, variantes, grupos)
-    lotes = [(texto_de_prueba(variantes[v]["texto"], len(d), v), f"PRUEBA · {variantes[v]['corto']}",
+    tipo = datos.get("tipo", "acumulado")
+    lotes = [(texto_de_prueba(variantes[v]["texto"], len(d), v, tipo), f"PRUEBA · {variantes[v]['corto']}",
               variantes[v]["imagenes"], [numero]) for v, d in grupos.items()]
-    cliente_whatsapp(cfg).enviar_lotes(lotes)
+    if len(lotes) > 1:
+        print(f"  Tu número de prueba recibirá {len(lotes)} versiones (una por cada grupo de destinatarios).")
+    _enviar_con_avance(cfg, lotes, f"prueba:{clave_proc(datos['msg_id'], tipo)}")
     versiones = ", ".join(grupos)
     print(f"\nEnvío de PRUEBA hecho a {numero} ({len(lotes)} versión(es): {versiones}). "
           "Revisa el WhatsApp de ese número.")
@@ -526,7 +623,7 @@ def confirmar_pendiente(cfg: dict) -> bool:
     grupos = p.get("grupos") or destinos_por_variante(cfg)
     lotes = [(variantes[v]["texto"], variantes[v]["corto"], [PENDIENTE / x for x in variantes[v]["imagenes"]], d)
              for v, d in grupos.items() if v in variantes and d]
-    cliente_whatsapp(cfg).enviar_lotes(lotes)
+    _enviar_con_avance(cfg, lotes, f"confirmar:{clave_proc(p['msg_id'], p.get('tipo', 'acumulado'))}")
     _cerrar_pendiente(p)
     n = sum(len(d) for *_, d in lotes)
     print(f"Confirmado: se envió '{p['asunto'] or p['msg_id']}' a {n} destinatario(s).")
@@ -601,6 +698,8 @@ def argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--sin-pausa", action="store_true", help="no esperar Enter al terminar (tareas programadas)")
     ap.add_argument("--interfaz", action="store_true", help="abrir la interfaz en el navegador (lo mismo que doble clic)")
     ap.add_argument("--consola", action="store_true", help="ejecutar el flujo en la consola, sin interfaz")
+    ap.add_argument("--tipo", choices=["auto", "acumulado", "dia"], default="auto",
+                    help="acumulado del mes, avance del día, o auto (según 'programacion' en config.yaml)")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return ap.parse_args(argv)
 
@@ -619,6 +718,18 @@ def main(argv: list[str] | None = None) -> None:
     salida = ruta_local(r.get("carpeta_salida", "salida"))
     salida.mkdir(parents=True, exist_ok=True)
 
+    manual = bool(args.archivo or args.eml or args.prueba or args.reenviar)
+    tipo = args.tipo if args.tipo != "auto" else decidir_tipo(cfg)
+    if tipo is None:
+        if not manual:
+            prog = cfg.get("programacion") or {}
+            print(f"Fuera del horario de envío (avance del día de {prog.get('dia_desde', '00:00')} a "
+                  f"{prog.get('dia_hasta', '23:59')}). Nada que hacer.")
+            return
+        tipo = "acumulado"
+    periodo = TIPOS[tipo]
+    print(f"Tipo de corte: {NOMBRE_TIPO[tipo]}")
+
     msg_id, asunto = None, ""
     if args.archivo:
         excel = args.archivo
@@ -629,7 +740,7 @@ def main(argv: list[str] | None = None) -> None:
         if not args.eml and cfg["correo"].get("origen", "imap") == "thunderbird":
             cfg["correo"]["thunderbird_carpeta"] = str(
                 resolver_carpeta_thunderbird(cfg["correo"], args.config, interactivo(args)))
-        encontrado = descargar_adjunto(cfg, salida, args.eml)
+        encontrado = descargar_adjunto(cfg, salida, args.eml, tipo)
         if not encontrado:
             print("No hay correos nuevos con Excel adjunto. Nada que hacer.")
             if p := leer_pendiente():
@@ -650,10 +761,11 @@ def main(argv: list[str] | None = None) -> None:
     campanas = list(e["campanas"])
     grupos = destinos_por_variante(cfg)
     # Siempre la versión con todas las campañas (en salida/) y una por campaña (salida/<campaña>/)
-    variantes = {TODAS: armar_variante(df, momento, campanas, historial, salida, r)}
+    variantes = {TODAS: armar_variante(df, momento, campanas, historial, salida, r, periodo=periodo)}
     for camp in campanas:
         variantes[camp] = armar_variante(df, momento, campanas, historial,
-                                         salida / carpeta_variante(camp), r, solo=camp)
+                                         salida / carpeta_variante(camp), r, solo=camp, periodo=periodo)
+    (salida / "tipo.txt").write_text(tipo, encoding="utf-8")
     corte, texto = variantes[TODAS]["corte"], variantes[TODAS]["texto"]
     detalle = op.detalle_equipos(corte)
     if not detalle.empty:   # utf-8-sig y ';' para que Excel en español lo abra bien
@@ -674,15 +786,16 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit("No hay destinatarios configurados (whatsapp.destinatarios).")
 
     registrar = bool(msg_id) and not args.eml        # con --eml/--archivo no se marca procesado
+    clave_msg = msg_id or asunto or str(excel)
     if not cfg["whatsapp"].get("confirmar", False):
-        cliente_whatsapp(cfg).enviar_lotes([(variantes[v]["texto"], variantes[v]["corto"],
-                                             variantes[v]["imagenes"], d) for v, d in grupos.items()])
+        _enviar_con_avance(cfg, [(variantes[v]["texto"], variantes[v]["corto"], variantes[v]["imagenes"], d)
+                                 for v, d in grupos.items()], f"envio:{clave_proc(clave_msg, tipo)}")
         if registrar:
-            guardar_estado(leer_estado() | {msg_id})
+            registrar_envio(msg_id, tipo)
         return
 
     enviar_prueba(cfg, {v: variantes[v] for v in variantes}, grupos,
-                  {"msg_id": msg_id or asunto or str(excel), "asunto": asunto, "registrar": registrar,
+                  {"msg_id": clave_msg, "asunto": asunto, "registrar": registrar, "tipo": tipo,
                    "corte": f"{corte.corte:%Y-%m-%d %H:%M}"})
     if interactivo(args):
         preguntar_confirmacion(cfg)

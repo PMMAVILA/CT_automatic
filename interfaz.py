@@ -135,6 +135,8 @@ class App:
         pend = reporte.leer_pendiente()
         personal = reporte.ruta_local(e.get("personal_archivo"))
         metodo = str(w.get("metodo", "web")).lower()
+        prog = cfg.get("programacion") or {}
+        tipo_txt = salida / "tipo.txt"
         vinculado = None
         if metodo != "api":
             import whatsapp_web
@@ -163,6 +165,7 @@ class App:
                 "password": self._credencial("CORREO_PASSWORD"),
             },
             "pendiente": pend and {**{k: pend.get(k) for k in ("asunto", "corte", "creado")},
+                                   "tipo": pend.get("tipo", "acumulado"),
                                    "grupos": pend.get("grupos") or {},
                                    "variantes": [{"nombre": n, "texto": v["texto"],
                                                   "imagenes": [f"pendiente/{x}" for x in v["imagenes"]]}
@@ -173,8 +176,14 @@ class App:
                           if corte_txt.exists() else None),
                 "variantes": self._variantes_salida(salida, list(e.get("campanas") or {})),
                 "csv": (salida / "asesores_por_supervisor.csv").exists() if salida.exists() else False,
+                "tipo": tipo_txt.read_text(encoding="utf-8").strip() if tipo_txt.exists() else "acumulado",
             },
             "enviados": len(reporte.leer_estado()),
+            "programacion": {"activa": bool(prog.get("activa")), "acumulado": str(prog.get("acumulado") or "08:00"),
+                             "dia_desde": str(prog.get("dia_desde") or "09:00"),
+                             "dia_hasta": str(prog.get("dia_hasta") or "22:00"),
+                             "ahora": reporte.decidir_tipo(cfg) if prog.get("activa") else "acumulado",
+                             "ultimo_acumulado": reporte.leer_envios().get("acumulado")},
             "tarea": self.tarea_programada(),
             "trabajo": self.trabajo.estado(len(self.trabajo.lineas)),
         }
@@ -229,6 +238,13 @@ class App:
             cfg.setdefault("whatsapp_web", {})["visible"] = bool(datos["visible"])
         if "confirmar" in datos:
             w["confirmar"] = bool(datos["confirmar"])
+        if isinstance(datos.get("programacion"), dict):
+            pg = datos["programacion"]
+            hora = lambda v, d: v if re.fullmatch(r"\d{1,2}:\d{2}", str(v or "")) else d
+            cfg["programacion"] = {"activa": bool(pg.get("activa")),
+                                   "acumulado": hora(pg.get("acumulado"), "08:00").zfill(5),
+                                   "dia_desde": hora(pg.get("dia_desde"), "09:00").zfill(5),
+                                   "dia_hasta": hora(pg.get("dia_hasta"), "22:00").zfill(5)}
         if "modo" in datos:
             w["modo"] = "plantilla" if datos["modo"] == "plantilla" else "texto"
 
@@ -269,7 +285,7 @@ class App:
     def _correr(self, accion: str, extra: dict) -> None:
         t = self.trabajo
         ok = True
-        guardado = (reporte.ESTADO, reporte.PENDIENTE)     # la autoprueba los cambia
+        guardado = (reporte.ESTADO, reporte.PENDIENTE, reporte.ENVIOS)     # la autoprueba los cambia
         try:
             with contextlib.redirect_stdout(_Captura(t, sys.stdout)), \
                     contextlib.redirect_stderr(_Captura(t, sys.stderr)):
@@ -287,7 +303,10 @@ class App:
                         whatsapp_web.WhatsAppWeb(self.config(), reporte.BASE).vincular()
                     else:
                         # --sin-pausa: nunca preguntar por consola; la página tiene sus botones
-                        reporte.main(["--config", str(self.ruta_config), "--sin-pausa", *ACCIONES[accion]])
+                        tipo = extra.get("tipo")
+                        extra_tipo = ["--tipo", tipo] if tipo in ("acumulado", "dia", "auto") and \
+                            accion in ("generar", "ejecutar", "reenviar") else []
+                        reporte.main(["--config", str(self.ruta_config), "--sin-pausa", *ACCIONES[accion], *extra_tipo])
                 except SystemExit as e:
                     if e.code not in (None, 0):
                         print(e.code if isinstance(e.code, str) else f"Terminó con código {e.code}")
@@ -296,7 +315,7 @@ class App:
                     traceback.print_exc()
                     ok = False
         finally:
-            reporte.ESTADO, reporte.PENDIENTE = guardado
+            reporte.ESTADO, reporte.PENDIENTE, reporte.ENVIOS = guardado
             with t.lock:
                 t.en_curso, t.ok, t.fin = False, ok, f"{datetime.now():%H:%M:%S}"
 
@@ -392,6 +411,17 @@ def _manejador(app: App):
                 ruta = (carpeta / m[2] if m[2] else carpeta) / m[3]
                 if ruta.is_file():
                     return self._enviar(200, ruta.read_bytes(), "image/png")
+            if u.path == "/api/asesores":                 # listado completo por supervisor
+                ruta = app.salida(app.config()) / "asesores_por_supervisor.csv"
+                filas = []
+                if ruta.is_file():
+                    import csv
+                    with ruta.open(encoding="utf-8-sig", newline="") as f:
+                        for fila in csv.DictReader(f, delimiter=";"):
+                            filas.append(fila)
+                tipo_txt = app.salida(app.config()) / "tipo.txt"
+                return self._json({"filas": filas, "tipo": tipo_txt.read_text(encoding="utf-8").strip()
+                                   if tipo_txt.exists() else "acumulado"})
             if u.path == "/csv":
                 ruta = app.salida(app.config()) / "asesores_por_supervisor.csv"
                 if ruta.is_file():

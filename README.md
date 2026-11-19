@@ -34,6 +34,12 @@ Cada push compila el `.exe` en GitHub Actions: **Actions → Build portable Wind
   en `config.yaml`, o el desplegable *Campaña* en la interfaz).
 - **`metodo: api`**: WhatsApp Business Cloud API (necesita `phone_number_id` y `WHATSAPP_TOKEN`).
 
+### Tipos de corte y programación
+
+- **Acumulado del mes** (`--tipo acumulado`) o **avance del día** (`--tipo dia`: solo hoy, vs. ayer a la misma hora).
+- Con `programacion.activa: true` la tarea programada elige sola: acumulado desde `acumulado` (una vez por día)
+  y avance del día entre `dia_desde` y `dia_hasta`; fuera de horario no envía.
+
 ### Credenciales (nunca en `config.yaml`)
 
 En `credenciales.env` junto al `.exe` (formato `CLAVE=valor`) o como variables de entorno:

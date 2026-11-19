@@ -124,7 +124,7 @@ def verificar_campanas(tmp: Path) -> None:
         reporte.main(base)                                     # prueba: una versión por grupo
         textos = [m["text"]["body"] for m in enviados if m["type"] == "text"]
         assert {m["to"] for m in enviados} == {PRUEBA} and len(textos) == 2, textos
-        assert "(todas las campañas)" in textos[0] and "(solo Clientes Premium)" in textos[1]
+        assert "· todas las campañas)" in textos[0] and "· solo Clientes Premium)" in textos[1], textos[0][:90]
         assert sum(m["type"] == "image" for m in enviados) == 8
         pend = reporte.leer_pendiente()
         assert pend["grupos"] == {"Todas": [TODAS_N], "Clientes Premium": [PREM_N]}, pend["grupos"]
@@ -157,6 +157,52 @@ def verificar_campanas(tmp: Path) -> None:
     for camp in ("clientes-premium", "full-claro-black"):
         assert (sal / camp / "corte.txt").exists() and len(list((sal / camp).glob("corte_*.png"))) == 4, camp
     assert "Total" not in (sal / "clientes-premium" / "corte.txt").read_text(encoding="utf-8").split("Top")[0]
+
+
+def verificar_tipos_y_programacion(tmp: Path) -> None:
+    """Acumulado del mes vs avance del día, la programación horaria y el listado completo de asesores."""
+    from datetime import datetime as dt
+
+    # programación: 08:00 acumulado (1 vez por día); 09:00–22:00 avance del día; fuera → nada
+    reporte.ENVIOS.unlink(missing_ok=True)
+    cfg = {"programacion": {"activa": True, "acumulado": "08:00", "dia_desde": "09:00", "dia_hasta": "22:00"}}
+    hoy = dt.now().replace(second=0, microsecond=0)
+    a = lambda h, m=0: reporte.decidir_tipo(cfg, hoy.replace(hour=h, minute=m))
+    assert a(7, 30) is None and a(8, 5) == "acumulado" and a(10) == "acumulado"   # aún no salió hoy
+    reporte.registrar_envio("<x@x>", "acumulado")
+    assert a(8, 5) is None and a(10) == "dia" and a(22, 30) is None
+    assert reporte.decidir_tipo({}) == "acumulado", "sin programación: siempre el acumulado (como antes)"
+    # un correo enviado como avance del día puede enviarse después como acumulado (y viceversa)
+    proc = {reporte.clave_proc("<m@x>", "dia")}
+    assert reporte.ya_procesado("<m@x>", "dia", proc) and not reporte.ya_procesado("<m@x>", "acumulado", proc)
+    assert reporte.ya_procesado("<viejo@x>", "acumulado", {"<viejo@x>"})      # registros anteriores
+    reporte.ENVIOS.unlink(missing_ok=True)
+
+    # avance del día + equipos completos (una imagen por supervisor, con TODOS sus asesores)
+    excel = generar(tmp, 2026, 11, 18, 14)
+    conf = yaml.safe_load((tmp / "config.yaml").read_text(encoding="utf-8"))
+    conf["reporte"]["equipos"] = "completo"
+    config = tmp / "config_tipos.yaml"
+    config.write_text(yaml.safe_dump(conf, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    sal = Path(conf["reporte"]["carpeta_salida"])
+    reporte.main(["--config", str(config), "--archivo", str(excel), "--prueba", "--tipo", "dia", "--sin-pausa"])
+    texto = (sal / "corte.txt").read_text(encoding="utf-8")
+    assert texto.startswith("📊 *AVANCE DEL DÍA — 18/11 hasta las 14:00*"), texto[:60]
+    assert "vs ayer a esta hora" in texto and "Acumulado" not in texto and "Top 5 cumplidas de hoy" in texto
+    assert "aprov." in texto and "desp." in texto and "total" in texto
+    assert (sal / "tipo.txt").read_text() == "dia"
+    equipos = sorted(sal.glob("corte_equipo_*.png"))
+    assert len(equipos) == 4 and not (sal / "corte_equipos.png").exists(), [e.name for e in equipos]
+
+    reporte.main(["--config", str(config), "--archivo", str(excel), "--prueba", "--tipo", "acumulado", "--sin-pausa"])
+    texto = (sal / "corte.txt").read_text(encoding="utf-8")
+    assert texto.startswith("📊 *OPORTUNIDADES MDY — Corte 18/11 14:00*") and "*Acumulado noviembre*" in texto
+    assert len(texto) <= 4096, f"el texto supera el límite de WhatsApp: {len(texto)}"
+    csv = pd.read_csv(sal / "asesores_por_supervisor.csv", sep=";", decimal=",")
+    for _, g in csv.groupby("supervisor", sort=False):
+        pcts = g["pct_aprovechamiento"].fillna(-1).tolist()
+        assert pcts == sorted(pcts, reverse=True), f"el equipo no está ordenado por %: {pcts}"
+    assert {"cumplidas", "desperdiciadas", "total", "pct_aprovechamiento"} <= set(csv.columns)
 
 
 def verificar_lectura_thunderbird(tmp: Path, correo: bytes) -> None:
@@ -291,6 +337,10 @@ def verificar_interfaz(tmp: Path) -> None:
         assert pedir("/img/salida/corte_resumen.png")[1][:4] == b"\x89PNG"
         assert pedir("/img/salida/clientes-premium/corte_resumen.png")[1][:4] == b"\x89PNG"
         assert pedir("/img/salida/..%2F..%2Fx/corte_resumen.png")[0] == 404
+        ases = _json.loads(pedir("/api/asesores")[1])
+        assert ases["filas"] and {"supervisor", "asesor", "cumplidas", "desperdiciadas", "total",
+                                  "pct_aprovechamiento"} <= set(ases["filas"][0]), ases
+        assert pedir("/api/asesores", token=False)[0] == 403
 
         # Guardar configuración: números limpiados y el token va a credenciales.env, no a config
         cred = reporte.BASE / "credenciales.env"
@@ -307,6 +357,13 @@ def verificar_interfaz(tmp: Path) -> None:
                 "51911", {"destino": "51922", "campana": "Clientes Premium"}, "Grupo X"], guardado["whatsapp"]
             assert guardado["correo"]["thunderbird_carpeta"] == "C:/Users/x/INBOX"
             assert "tok-de-prueba" not in config.read_text(encoding="utf-8")
+            prog = {"activa": True, "acumulado": "7:45", "dia_desde": "09:00", "dia_hasta": "malo"}
+            assert pedir("/api/config", {"programacion": prog})[0] == 200
+            guardado = yaml.safe_load(config.read_text(encoding="utf-8"))
+            assert guardado["programacion"] == {"activa": True, "acumulado": "07:45", "dia_desde": "09:00",
+                                                "dia_hasta": "22:00"}, guardado["programacion"]
+            e2 = _json.loads(pedir("/api/estado")[1])
+            assert e2["programacion"]["activa"] and e2["programacion"]["acumulado"] == "07:45"
             assert "WHATSAPP_TOKEN=tok-de-prueba" in cred.read_text(encoding="utf-8")
         finally:
             os.environ.pop("WHATSAPP_TOKEN", None)
@@ -366,12 +423,13 @@ function render() {
 function abrir(chat) {
   const p = document.getElementById("principal");
   p.innerHTML = `<div id="main"><div id="msgs"></div><footer><span data-icon="plus-rounded" aria-label="Adjuntar"></span>
-    <div contenteditable="true" data-tab="10" id="caja"></div><button aria-label="Enviar" id="enviar-texto"><span data-icon="send"></span></button></footer></div>`;
+    <div contenteditable="true" data-tab="10" id="caja" style="min-height:20px"></div><button aria-label="Enviar" id="enviar-texto" style="width:40px;height:40px"><span data-icon="send"></span></button></footer></div>`;
   // en los grupos hay un mensaje viejo trabado con el relojito para siempre (como en el WhatsApp real)
   if (CHATS.includes(chat)) { const v = document.createElement("span"); v.setAttribute("data-icon", "msg-time");
     document.getElementById("msgs").appendChild(v); }
   const enviarTexto = () => { registrar({chat, tipo: "texto", texto: caja.innerText}); caja.innerText = ""; pendiente(); };
-  document.getElementById("enviar-texto").onclick = enviarTexto;
+  // como WhatsApp: el botón Enviar ignora los clics simulados por JavaScript (isTrusted = false)
+  document.getElementById("enviar-texto").onclick = e => { if (e.isTrusted) enviarTexto(); };
   const caja = document.getElementById("caja");
   caja.addEventListener("paste", e => {
     e.preventDefault();
@@ -396,9 +454,10 @@ function abrir(chat) {
 }
 function vista(chat, n) {                     // vista previa SIN caja de comentario: solo el botón Enviar
   const d = document.createElement("div"); d.className = "vista-medios";
-  d.innerHTML = '<div role="button" aria-label="Enviar"><span data-icon="wds-ic-send-filled"></span></div>';
+  d.innerHTML = '<div role="button" aria-label="Enviar" style="width:48px;height:48px;background:#0a0"><span data-icon="wds-ic-send-filled"></span></div>';
   document.body.appendChild(d);
-  d.querySelector('[role="button"]').addEventListener("click", () => {
+  d.querySelector('[role="button"]').addEventListener("click", e => {
+    if (!e.isTrusted) return;                  // ignora clics simulados, como el WhatsApp real
     registrar({chat, tipo: "imagenes", n}); d.remove(); pendiente();
   });
 }
@@ -423,8 +482,10 @@ def verificar_sin_chequeos_de_visibilidad() -> None:
     if not fuente.exists():                     # dentro del .exe no está el código fuente
         return
     arbol = ast.parse(fuente.read_text(encoding="utf-8"))
+    es_mouse = lambda f: isinstance(f.value, ast.Attribute) and f.value.attr == "mouse"   # clic por coordenadas: OK
     usados = sorted({f"{n.func.attr} (línea {n.lineno})" for n in ast.walk(arbol)
-                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in prohibidos})
+                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                     and n.func.attr in prohibidos and not es_mouse(n.func)})
     assert not usados, f"whatsapp_web.py usa acciones de Playwright no compatibles con Edge viejo: {usados}"
 
 
@@ -495,6 +556,20 @@ def verificar_whatsapp_web(tmp: Path) -> None:
         except whatsapp_web.ErrorWhatsAppWeb as e:
             assert "Enviado a 1 de 3" in str(e) and "no es válido" in str(e) and "Grupo que no existe" in str(e), e
         assert [r["chat"] for r in registro] == ["Supervisores MDY"] * 2, registro
+
+        # Reintento: lo que ya salió no se repite (el error de ayer: mismo corte 2 veces al mismo número)
+        registro.clear()
+        hechos: set[str] = set()
+        try:
+            wa.enviar_lotes([(texto, "", imagenes, ["51922222222", "Grupo que no existe"])],
+                            omitir=set(), progreso=hechos.add)
+        except whatsapp_web.ErrorWhatsAppWeb:
+            pass
+        assert len([r for r in registro if r["chat"] == "51922222222"]) == 2 and len(hechos) == 2, hechos
+        registro.clear()
+        wa.enviar_lotes([(texto, "", imagenes, ["51922222222", "Supervisores MDY"])], omitir=hechos,
+                        progreso=hechos.add)
+        assert [r["chat"] for r in registro] == ["Supervisores MDY"] * 2, f"repitió envíos: {registro}"
         # La ventana de Edge del programa lleva la marca en el título y, en Windows, se encuentra
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
@@ -522,9 +597,11 @@ def main() -> None:
     cfg["reporte"].update(carpeta_salida=str(tmp / "salida"), historial=str(tmp / "historial.csv"))
     cfg["whatsapp"]["confirmar"] = False          # envío directo; la confirmación se prueba aparte
     cfg["whatsapp"]["metodo"] = "api"             # Cloud API simulada; WhatsApp Web se prueba aparte
+    cfg["reporte"]["equipos"] = "top"             # 4 imágenes por envío (el modo completo se prueba aparte)
     (tmp / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     reporte.ESTADO = tmp / "procesados.json"
     reporte.PENDIENTE = tmp / "pendiente"
+    reporte.ENVIOS = tmp / "envios.json"
 
     buzon: list[bytes] = []
     llamadas: list[str] = []
@@ -594,6 +671,7 @@ def main() -> None:
     assert "customer_id" not in eq.columns
     verificar_supervisores()
     verificar_campanas(tmp)
+    verificar_tipos_y_programacion(tmp)
     verificar_lectura_thunderbird(tmp, buzon[1])
     verificar_deteccion_thunderbird(tmp, buzon[1])
     verificar_interfaz(tmp)

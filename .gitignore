@@ -17,3 +17,4 @@ credenciales.env
 dist/
 build/
 *.spec
+envios.json

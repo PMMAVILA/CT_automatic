@@ -110,6 +110,23 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
   Prueba: una versión por grupo al número de prueba. Pendiente guarda `variantes` y `grupos`
   (a quién va cada versión) y confirmar envía eso. Los clientes tienen `enviar_lotes()`
   (WhatsApp Web: una sola sesión de Edge para todos los lotes).
+- **Tipos de corte** (`--tipo acumulado|dia|auto`, `reporte.TIPOS`): *acumulado* = mes hasta la hora del
+  corte vs. mes anterior (lo de siempre); *dia* = avance del día (`op.calcular(..., periodo="dia")`):
+  KPIs, rankings, supervisores, equipos y motivos solo con registros de hoy, comparados con ayer a la
+  misma hora; gráficos por hora. `auto` → `decidir_tipo()` según `programacion` (activa, `acumulado`
+  HH:MM = 1 vez por día desde esa hora, `dia_desde`–`dia_hasta` = avance del día; fuera → no se
+  envía). Último acumulado enviado en `envios.json`. Un correo se registra como enviado **por tipo**
+  (`clave_proc()` = `msg_id#tipo`; registros viejos sin `#` cuentan como acumulado): el mismo corte
+  puede ir de mañana como acumulado aunque ya haya ido como avance del día.
+- **No repetir envíos al reintentar**: `_enviar_con_avance()` guarda en `envios.json` → `parciales` qué
+  parte (texto / imágenes) ya salió a cada destino (`whatsapp_web.clave_lote()` + destino + parte);
+  `enviar_lotes(lotes, omitir, progreso)` salta lo hecho. Se usa en prueba, confirmación y envío directo.
+- **Mostrar siempre aprovechadas, desperdiciadas, total y %** (texto, ranking, supervisores, equipos).
+- **Asesores por supervisor, listado completo** (`reporte.equipos: completo`, por defecto): una imagen por
+  supervisor (`graficos.imagenes_equipos_completos()`, `corte_equipo_NN_<nombre>.png`) con TODOS sus
+  asesores ordenados por % (`op.equipo_completo()`); `top` = la imagen anterior con el top; `no` = sin
+  imagen. Además la pestaña **Asesores** de la interfaz (`/api/asesores`, desde el CSV).
+  `armar_variante()` borra los `corte_*.png` viejos antes de generar.
 - **Motivos de desperdicio**: conteo de `clase` sobre las desperdiciadas del mes (también `subclase`).
 - **Nombres** (asesores y supervisores) se muestran con `nombre_legible()` (`APELLIDO,NOMBRE` → `Apellido, Nombre`, en Title Case).
 - **No repetir envíos**: el `Message-ID` del correo enviado se guarda en `procesados.json`. Si el
@@ -241,6 +258,9 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   marca `[CorteOportunidades]` que un init script pone en el título (no toca otras ventanas de
   Edge), y se lanza con `--disable-features=CalculateNativeWinOcclusion` para que la página no
   "duerma" si otra ventana la tapa.
+- **Clic REAL del mouse** en los botones Enviar (`_clic_real_enviar()`: coordenadas por JS +
+  `pagina.mouse.click`): WhatsApp ignora los clics simulados (`isTrusted=false`); la copia falsa
+  también los ignora. Para imágenes: 1) clic real en Enviar de la vista previa, 2) Enter, 3) clic simulado.
 - **Verificar cada envío**: tras el Enter, la caja del chat debe quedar vacía y la vista previa de
   imágenes debe cerrarse; si no, se pulsa el botón Enviar (`SELECTORES["enviar"]`; el de la vista
   previa es el que está fuera de `#main footer`). La copia falsa obliga a usar esos botones.
@@ -281,7 +301,7 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 
 - [ ] Probar WhatsApp Web con la cuenta real y ajustar `SELECTORES` si hace falta.
 - [ ] Plantilla de WhatsApp aprobada y probada con la cuenta real (`modo: plantilla`, solo API).
-- [ ] Horario de envío (no enviar fuera de un rango, ej. 08:00–23:00).
+- [x] Horario de envío y tipos de corte (`programacion`: acumulado de mañana, avance del día en horario).
 - [ ] Resumen de cierre de mes (último corte del mes) con tendencia mensual desde `historial.csv`.
 - [ ] Alertas: avisar si un corte esperado no llegó en X minutos.
 - [ ] Firma digital del `.exe` (certificado de firma de código) para evitar el aviso de SmartScreen.

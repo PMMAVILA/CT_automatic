@@ -48,7 +48,14 @@ la uses). Todo se hace desde ahí:
    de prueba. Revísalo en tu WhatsApp y pulsa "Confirmar y enviar" (o
    "Descartar"). Mientras envía verás la ventana de WhatsApp Web trabajando:
    no la uses ni la cierres hasta que termine.
-4. Envío automático: pon cada cuántos minutos y pulsa "Programar". Con cada
+4. Tipos de corte: en Inicio eliges "Acumulado del mes" (lo de siempre) o
+   "Avance del día" (solo lo de hoy, contra ayer a la misma hora).
+   Para que la tarea programada elija sola: Configuración > Programación de
+   cortes > "Usar la programación" (por ejemplo, acumulado desde las 08:00 y
+   avance del día de 09:00 a 22:00).
+5. Pestaña "Asesores": todos los asesores de cada supervisor con
+   aprovechadas, desperdiciadas, total y % de aprovechamiento.
+6. Envío automático: pon cada cuántos minutos y pulsa "Programar". Con cada
    corte nuevo te llega la prueba; confírmala desde la interfaz o con doble
    clic en CONFIRMAR_ENVIO.bat (DESCARTAR_ENVIO.bat para no enviarlo).
    Si prefieres que se envíe directo, desmarca "Enviar primero una prueba".

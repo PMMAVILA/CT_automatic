@@ -13,6 +13,7 @@ recompilar. Cada fallo deja una captura en whatsapp_error.png.
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 import time
@@ -103,6 +104,11 @@ def ventana_al_frente(fragmento: str = MARCA) -> int:
         user32.SetForegroundWindow(hwnd)
         user32.BringWindowToTop(hwnd)
     return len(encontradas)
+
+
+def clave_lote(texto: str) -> str:
+    """Identificador estable de una versión del corte (para no repetir envíos al reintentar)."""
+    return hashlib.sha1(texto.encode("utf-8")).hexdigest()[:10]
 
 
 def es_numero(destino: str) -> bool:
@@ -250,6 +256,29 @@ class WhatsAppWeb:
             }
             return true;
         }""", [self.sel["enviar"], clic], False))
+
+    def _clic_real_enviar(self, pagina, en_footer: bool) -> bool:
+        """Clic REAL del mouse (evento del sistema, no simulado por JavaScript) en el botón Enviar:
+        el del chat (en_footer=True) o el de la vista previa de imágenes. WhatsApp ignora a veces
+        los clics simulados. No usa los chequeos de visibilidad de Playwright (Edge viejo)."""
+        punto = self._js(pagina, """([sel, enFooter]) => {
+            const cand = [...document.querySelectorAll(sel)]
+                .map(x => x.closest('button, [role="button"]') || x)
+                .filter(x => !!x.closest("#main footer") === enFooter)
+                .map(x => [x, x.getBoundingClientRect()])
+                .filter(([, r]) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0
+                                   && r.top < innerHeight && r.left < innerWidth);
+            if (!cand.length) return null;
+            const [, r] = cand[cand.length - 1];
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }""", [self.sel["enviar"], en_footer], None)
+        if not punto:
+            return False
+        try:
+            pagina.mouse.click(punto["x"], punto["y"])
+            return True
+        except Exception:
+            return False
 
     def _hay_vista(self, pagina) -> bool:
         return self._hay(pagina, self.sel["vista_previa"]) or self._boton_enviar_vista(pagina)
@@ -483,7 +512,8 @@ class WhatsAppWeb:
         pagina.keyboard.press("Enter")
         vacia = lambda: not self._texto(pagina, caja).strip()
         if not self._esperar_que(vacia, 3):            # el Enter no lo envió: botón Enviar del chat
-            self._clic(pagina, ", ".join(f"#main footer {x.strip()}" for x in self.sel["enviar"].split(",")))
+            if not self._clic_real_enviar(pagina, en_footer=True):
+                self._clic(pagina, ", ".join(f"#main footer {x.strip()}" for x in self.sel["enviar"].split(",")))
             if not self._esperar_que(vacia, 8):
                 raise ErrorWhatsAppWeb("El texto quedó escrito pero WhatsApp no lo envió.")
 
@@ -509,11 +539,16 @@ class WhatsAppWeb:
             if not self._esperar_que(hay_vista, 30):
                 raise ErrorWhatsAppWeb("No apareció la vista previa de las imágenes.")
         time.sleep(1.5)                                # que terminen de cargar las miniaturas
-        if self._hay(pagina, vista):
+        # 1) clic real del mouse en Enviar de la vista previa; 2) Enter en el comentario; 3) clic simulado
+        cerrada = lambda: not hay_vista()
+        enviado = self._clic_real_enviar(pagina, en_footer=False) and self._esperar_que(cerrada, 6)
+        if not enviado and self._hay(pagina, vista):
+            print("  El clic en Enviar no cerró la vista previa; pruebo con Enter.", flush=True)
             self._clic(pagina, vista)
             self._enfocar(pagina, vista)
             pagina.keyboard.press("Enter")
-        if not self._esperar_que(lambda: not hay_vista(), 4):   # el Enter no lo envió: botón Enviar
+            enviado = self._esperar_que(cerrada, 4)
+        if not enviado:
             self._boton_enviar_vista(pagina, clic=True)
         if not self._esperar_que(lambda: not hay_vista(), 60):
             raise ErrorWhatsAppWeb("Las imágenes quedaron en la vista previa sin enviarse.")
@@ -537,14 +572,27 @@ class WhatsAppWeb:
         destinos = [d if isinstance(d, str) else str(d.get("destino", "")) for d in destinos]
         self.enviar_lotes([(texto, corto, imagenes, destinos)])
 
-    def enviar_lotes(self, lotes) -> None:
+    def enviar_lotes(self, lotes, omitir: set[str] | None = None, progreso=None) -> None:
         """lotes = [(texto, corto, imagenes, destinos), ...]: cada grupo de destinos recibe su
-        versión del corte (p. ej. todas las campañas o solo una), en una sola sesión de WhatsApp Web."""
+        versión del corte (p. ej. todas las campañas o solo una), en una sola sesión de WhatsApp Web.
+        omitir: partes ya enviadas ('<lote>|<destino>|texto' / '|imagenes') que no se repiten;
+        progreso(parte) se llama apenas sale cada parte (así un reintento no duplica mensajes)."""
         from playwright.sync_api import sync_playwright
+        omitir = omitir or set()
         trabajos = [(texto, imagenes, limpiar_destino(d)) for texto, _corto, imagenes, destinos in lotes
                     for d in destinos if limpiar_destino(d)]
         if not trabajos:
             raise ErrorWhatsAppWeb("No hay destinatarios configurados.")
+        hecho = lambda texto, destino, parte: f"{clave_lote(texto)}|{destino}|{parte}" in omitir
+        pendientes = [t for t in trabajos if not (hecho(t[0], t[2], "texto") and (not t[1] or hecho(t[0], t[2], "imagenes")))]
+        for texto, imagenes, destino in trabajos:
+            if (texto, imagenes, destino) not in pendientes:
+                print(f"  {destino}: ya se le había enviado; no se repite.", flush=True)
+        trabajos = pendientes
+        if not trabajos:
+            print("Todo ya estaba enviado.")
+            return
+        marcar = lambda texto, destino, parte: progreso and progreso(f"{clave_lote(texto)}|{destino}|{parte}")
         enviados, fallas = [], []
         with sync_playwright() as p:
             contexto = self._abrir(p, self.visible)
@@ -563,12 +611,18 @@ class WhatsAppWeb:
                         self._abrir_chat(pagina, destino, ya_cargado=(i == 0 and url_inicial is not None))
                         antes = self._relojes(pagina)
                         paso("chat abierto" + (f", {antes} mensaje(s) viejos pendientes" if antes else ""))
-                        self._enviar_texto(pagina, texto)
-                        self._esperar_envio(pagina, antes)
-                        paso("texto enviado")
-                        self._enviar_imagenes(pagina, imagenes)
-                        self._esperar_envio(pagina, antes)
-                        paso(f"{len(imagenes)} imagen(es) enviadas")
+                        if hecho(texto, destino, "texto"):
+                            paso("el texto ya se había enviado; no se repite")
+                        else:
+                            self._enviar_texto(pagina, texto)
+                            marcar(texto, destino, "texto")
+                            self._esperar_envio(pagina, antes)
+                            paso("texto enviado")
+                        if imagenes:
+                            self._enviar_imagenes(pagina, imagenes)
+                            marcar(texto, destino, "imagenes")
+                            self._esperar_envio(pagina, antes)
+                            paso(f"{len(imagenes)} imagen(es) enviadas")
                         enviados.append(destino)
                         print(f"Enviado a {destino}")
                     except Exception as e:

@@ -40,6 +40,10 @@ reporte:
   historial: historial.csv           # acumulado de todos los cortes (para "vs mes anterior")
   top: 5                             # asesores en cada ranking (también por supervisor)
   top_motivos: 3                     # motivos de desperdicio en el texto
+  # equipos: completo -> una imagen por supervisor con TODOS sus asesores
+  #          top      -> una sola imagen con el top de cada supervisor
+  #          no       -> sin imágenes de equipos
+  equipos: completo
   imagenes: true                     # enviar las imágenes (resumen, ranking, supervisores y equipos)
 
 whatsapp:
@@ -71,6 +75,12 @@ whatsapp:
   plantilla:
     nombre: corte_oportunidades
     idioma: es
+
+programacion:                        # qué corte envía la tarea programada según la hora
+  activa: false                      # false: cada corte nuevo va como acumulado del mes (a cualquier hora)
+  acumulado: "08:00"                 # desde esta hora, el primer envío del día = acumulado del mes (1 vez/día)
+  dia_desde: "09:00"                 # entre estas horas, cada corte nuevo = avance del día
+  dia_hasta: "22:00"                 # fuera de los horarios no se envía nada
 
 whatsapp_web:                        # solo con whatsapp.metodo: web
   navegador: msedge                  # msedge (viene con Windows), chrome, o la ruta de un navegador
