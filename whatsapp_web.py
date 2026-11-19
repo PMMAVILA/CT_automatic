@@ -40,6 +40,8 @@ SELECTORES = {
                  '#main [title="Attach"], #main span[data-icon="plus-rounded"], #main span[data-icon="plus"], '
                  '#main span[data-icon="attach-menu-plus"], #main span[data-icon="clip"]'),
     "input_imagen": 'input[type="file"][accept*="image"]',
+    # opción "Fotos y videos" del menú Adjuntar (por su texto; en varios idiomas)
+    "opcion_fotos": r"fotos y v[ií]deos|photos (&|and|y) videos|fotos e v[ií]deos|^fotos$|^photos$",
     # vista previa de las imágenes antes de enviarlas (su caja de comentario)
     "vista_previa": ('div[role="dialog"] div[contenteditable="true"], '
                      'div[contenteditable="true"][aria-label*="comentario" i], '
@@ -272,6 +274,71 @@ class WhatsAppWeb:
             const [, r] = cand[cand.length - 1];
             return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         }""", [self.sel["enviar"], en_footer], None)
+        if not punto:
+            return False
+        try:
+            pagina.mouse.click(punto["x"], punto["y"])
+            return True
+        except Exception:
+            return False
+
+    def _clic_real_texto(self, pagina, patron: str) -> bool:
+        """Clic REAL del mouse en el elemento visible cuyo texto coincide con 'patron' (regex, sin
+        mayúsculas). Se usa para la opción "Fotos y videos" del menú Adjuntar."""
+        punto = self._js(pagina, """(patron) => {
+            const re = new RegExp(patron, "i");
+            const todos = [...document.querySelectorAll('li, [role="button"], [role="menuitem"], [role="option"], button, span, div')];
+            const cand = todos.filter(e => {
+                const t = (e.innerText || "").trim();
+                return t && t.length < 40 && re.test(t);
+            }).map(e => e.closest('li, [role="button"], [role="menuitem"], [role="option"], button') || e)
+              .map(e => [e, e.getBoundingClientRect()])
+              .filter(([, r]) => r.width > 0 && r.height > 0 && r.top < innerHeight && r.left < innerWidth);
+            if (!cand.length) return null;
+            const [, r] = cand[cand.length - 1];
+            return { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 };
+        }""", patron, None)
+        if not punto:
+            return False
+        try:
+            pagina.mouse.click(punto["x"], punto["y"])
+            return True
+        except Exception:
+            return False
+
+    def _adjuntar_fotos(self, pagina, imagenes: list[Path]) -> str:
+        """Adjunta las imágenes como FOTOS (nunca como sticker). Devuelve cómo lo logró o ''.
+        En WhatsApp Web el input de "Fotos y videos" no existe hasta pulsar esa opción del menú, y
+        al pulsarla se abre el diálogo de archivos de Windows: se intercepta (Playwright) y se le
+        dan las imágenes sin que aparezca."""
+        if not (self._clic_real_enviar_selector(pagina, self.sel["adjuntar"]) or self._clic(pagina, self.sel["adjuntar"])):
+            return ""
+        time.sleep(0.8)
+        # a) ya hay un input de fotos y videos en la página
+        if self._poner_archivos(pagina, self.sel["input_imagen"], imagenes):
+            return "input de Fotos y videos"
+        # b) pulsar "Fotos y videos" y entregar las imágenes al diálogo de archivos
+        try:
+            with pagina.expect_file_chooser(timeout=8_000) as elegido:
+                if not self._clic_real_texto(pagina, self.sel["opcion_fotos"]):
+                    raise ErrorWhatsAppWeb("no encontré la opción Fotos y videos")
+            elegido.value.set_files([str(x) for x in imagenes])
+            return "opción Fotos y videos"
+        except Exception as e:
+            print(f"  No pude usar la opción Fotos y videos: {str(e).splitlines()[0]}", flush=True)
+            return ""
+
+    def _clic_real_enviar_selector(self, pagina, selector: str) -> bool:
+        """Clic real del mouse en el último elemento visible que coincide con el selector CSS."""
+        punto = self._js(pagina, """(sel) => {
+            const cand = [...document.querySelectorAll(sel)]
+                .map(x => x.closest('button, [role="button"]') || x)
+                .map(x => [x, x.getBoundingClientRect()])
+                .filter(([, r]) => r.width > 0 && r.height > 0 && r.top < innerHeight && r.left < innerWidth);
+            if (!cand.length) return null;
+            const [, r] = cand[cand.length - 1];
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }""", selector, None)
         if not punto:
             return False
         try:
@@ -521,18 +588,17 @@ class WhatsAppWeb:
         if not imagenes:
             return
         vista = self.sel["vista_previa"]
-        # 1) botón Adjuntar → input de "Fotos y videos"; 2) si no, pegarlas en la caja del mensaje
+        # 1) Adjuntar → Fotos y videos (como FOTOS, nunca sticker); 2) si no, pegarlas en la caja
         hay_vista = lambda: self._hay_vista(pagina)
-        boton = self._clic(pagina, self.sel["adjuntar"])
-        hay_input = boton and self._esperar(pagina, self.sel["input_imagen"], 8)
-        cargadas = hay_input and self._poner_archivos(pagina, self.sel["input_imagen"], imagenes)
-        puestas = cargadas and self._esperar_que(hay_vista, 20)
-        if not puestas:
+        como = self._adjuntar_fotos(pagina, imagenes)
+        puestas = bool(como) and self._esperar_que(hay_vista, 20)
+        if puestas:
+            print(f"  Imágenes adjuntadas por la {como}.", flush=True)
+        else:
             inputs = self._js(pagina, "() => [...document.querySelectorAll('input[type=file]')]"
                                       ".map(x => x.accept || '*').join(' | ')", None, "") or "ninguno"
-            print(f"  Adjuntar no abrió la vista previa (botón Adjuntar: {'sí' if boton else 'no'}; "
-                  f"opción Fotos y videos: {'sí' if cargadas else 'no'}; inputs de archivo: {inputs}). "
-                  "Pruebo pegando las imágenes.", flush=True)
+            print(f"  Adjuntar no abrió la vista previa ({como or 'sin opción Fotos y videos'}; "
+                  f"inputs de archivo: {inputs}). Pruebo pegando las imágenes.", flush=True)
             pagina.keyboard.press("Escape")
             self._activar(pagina)
             self._pegar(pagina, self.sel["mensaje"], archivos=imagenes)

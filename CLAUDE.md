@@ -264,10 +264,15 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
 - **Verificar cada envío**: tras el Enter, la caja del chat debe quedar vacía y la vista previa de
   imágenes debe cerrarse; si no, se pulsa el botón Enviar (`SELECTORES["enviar"]`; el de la vista
   previa es el que está fuera de `#main footer`). La copia falsa obliga a usar esos botones.
-- **Imágenes como fotos, NO como stickers**: el menú Adjuntar tiene varios `<input type=file>` que
-  aceptan imágenes, y el de "Nuevo sticker" también. `_poner_archivos()` usa solo el que acepta además
-  **video** (= "Fotos y videos") y descarta cualquiera ligado a stickers; si no lo hay, pega las
-  imágenes. La copia falsa tiene el input de stickers al final para detectar este error.
+- **Imágenes como fotos, NO como stickers** (`_adjuntar_fotos()`): en el WhatsApp Web real, al abrir
+  Adjuntar el único `<input type=file>` presente es el de "Nuevo sticker" (`image/*`); el de "Fotos y
+  videos" NO existe hasta pulsar esa opción, que abre el diálogo de archivos de Windows. Por eso:
+  a) si ya hay un input que acepta también **video**, se usa (`_poner_archivos()` nunca usa uno solo de
+  imágenes ni ligado a stickers); b) si no, clic REAL en la opción "Fotos y videos"
+  (`SELECTORES["opcion_fotos"]`, por texto) dentro de `pagina.expect_file_chooser()` y se le entregan
+  las imágenes al diálogo interceptado. El pegado sintético de imágenes NO funciona en el real.
+  La copia falsa reproduce todo eso (input de sticker presente, el de fotos solo tras un clic real,
+  pegado simulado de imágenes ignorado).
 - Un destino que falla no frena a los demás; al final se lanza `ErrorWhatsAppWeb` con el resumen
   y queda captura en `whatsapp_error.png`.
 - Los selectores están en `SELECTORES` y se pueden sobrescribir en `whatsapp_web.selectores`

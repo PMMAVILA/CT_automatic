@@ -422,7 +422,7 @@ function render() {
 }
 function abrir(chat) {
   const p = document.getElementById("principal");
-  p.innerHTML = `<div id="main"><div id="msgs"></div><footer><span data-icon="plus-rounded" aria-label="Adjuntar"></span>
+  p.innerHTML = `<div id="main"><div id="msgs"></div><footer><span data-icon="plus-rounded" aria-label="Adjuntar" style="display:inline-block;width:30px;height:30px"></span>
     <div contenteditable="true" data-tab="10" id="caja" style="min-height:20px"></div><button aria-label="Enviar" id="enviar-texto" style="width:40px;height:40px"><span data-icon="send"></span></button></footer></div>`;
   // en los grupos hay un mensaje viejo trabado con el relojito para siempre (como en el WhatsApp real)
   if (CHATS.includes(chat)) { const v = document.createElement("span"); v.setAttribute("data-icon", "msg-time");
@@ -434,7 +434,7 @@ function abrir(chat) {
   caja.addEventListener("paste", e => {
     e.preventDefault();
     const files = [...e.clipboardData.files];
-    if (files.length) return vista(chat, files.length);
+    if (files.length) { if (e.isTrusted) vista(chat, files.length); return; }   // pegado simulado de imágenes: ignorado
     caja.innerText = e.clipboardData.getData("text/plain");
   });
   caja.addEventListener("keydown", e => {
@@ -442,14 +442,21 @@ function abrir(chat) {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!CHATS.includes(chat)) enviarTexto(); }
   });
   document.querySelector('[aria-label="Adjuntar"]').onclick = () => {
-    // menú como el real: "Fotos y videos" y, DESPUÉS, "Nuevo sticker" (también acepta imágenes)
+    // menú como el real: el input de "Nuevo sticker" (image/*) ya está en la página, pero el de
+    // "Fotos y videos" NO existe hasta pulsar esa opción, que abre el diálogo de archivos
     const menu = document.createElement("ul");
-    menu.innerHTML = `<li><span>Fotos y videos</span><input type="file" multiple accept="image/*,video/mp4,video/3gpp" style="display:none"></li>
-      <li><span>Nuevo sticker</span><input type="file" accept="image/*" style="display:none"></li>`;
+    menu.innerHTML = `<li role="button" id="op-fotos" style="padding:8px;width:160px"><span>Fotos y videos</span></li>
+      <li role="button" style="padding:8px;width:160px"><span>Nuevo sticker</span><input type="file" accept="image/*" style="display:none"></li>`;
     document.body.appendChild(menu);
-    const [fotos, sticker] = menu.querySelectorAll("input");
-    fotos.onchange = () => { vista(chat, fotos.files.length); menu.remove(); };
+    const sticker = menu.querySelector("input");
     sticker.onchange = () => { registrar({chat, tipo: "sticker", n: sticker.files.length}); menu.remove(); pendiente(); };
+    menu.querySelector("#op-fotos").addEventListener("click", e => {
+      if (!e.isTrusted) return;                // como el real: solo un clic de verdad abre el diálogo
+      const fotos = document.createElement("input"); fotos.type = "file"; fotos.multiple = true;
+      fotos.accept = "image/*,video/mp4,video/3gpp"; fotos.style.display = "none";
+      fotos.onchange = () => { vista(chat, fotos.files.length); menu.remove(); fotos.remove(); };
+      document.body.appendChild(fotos); fotos.click();
+    });
   };
 }
 function vista(chat, n) {                     // vista previa SIN caja de comentario: solo el botón Enviar
