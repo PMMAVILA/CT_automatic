@@ -258,6 +258,11 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   marca `[CorteOportunidades]` que un init script pone en el título (no toca otras ventanas de
   Edge), y se lanza con `--disable-features=CalculateNativeWinOcclusion` para que la página no
   "duerma" si otra ventana la tapa.
+- **Tamaño de página = ventana real** (`no_viewport=True` con ventana visible): con un viewport fijo
+  (1280x860) en pantallas más bajas la parte de abajo de la vista previa (comentario y botón Enviar)
+  quedaba fuera de la pantalla y la imagen nunca se enviaba. En Windows `chromium_sandbox=True` para
+  que Playwright no agregue `--no-sandbox` (Edge mostraba una franja de aviso que además resta alto).
+  Si la vista previa no se cierra, el registro muestra el tamaño de la ventana y dónde están los botones.
 - **Clic REAL del mouse** en los botones Enviar (`_clic_real_enviar()`: coordenadas por JS +
   `pagina.mouse.click`): WhatsApp ignora los clics simulados (`isTrusted=false`); la copia falsa
   también los ignora. Para imágenes: 1) clic real en Enviar de la vista previa, 2) Enter, 3) clic simulado.

@@ -148,6 +148,16 @@ class WhatsAppWeb:
                               "--disable-features=CalculateNativeWinOcclusion"])
         if not visible:
             opciones["user_agent"] = AGENTE
+        else:
+            # Con ventana: la página usa el tamaño REAL de la ventana. Con un tamaño fijo (1280x860)
+            # en pantallas más bajas la parte de abajo de WhatsApp (caja de comentario y botón Enviar
+            # de la vista previa de imágenes) quedaba fuera de la pantalla y nunca se pulsaba.
+            opciones.pop("viewport", None)
+            opciones["no_viewport"] = True
+        if os.name == "nt":
+            # Sin esto Playwright agrega --no-sandbox y Edge muestra una franja de aviso que además
+            # le quita alto a la página. En Windows el sandbox funciona sin permisos especiales.
+            opciones["chromium_sandbox"] = True
         self.perfil.mkdir(parents=True, exist_ok=True)
         intentos = ([{"executable_path": self.navegador}] if Path(self.navegador).exists()
                     else [{"channel": self.navegador}] + ([{"channel": "chrome"}] if self.navegador == "msedge" else []))
@@ -268,10 +278,11 @@ class WhatsAppWeb:
                 .map(x => x.closest('button, [role="button"]') || x)
                 .filter(x => !!x.closest("#main footer") === enFooter)
                 .map(x => [x, x.getBoundingClientRect()])
-                .filter(([, r]) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0
-                                   && r.top < innerHeight && r.left < innerWidth);
+                .filter(([, r]) => r.width > 0 && r.height > 0);    // aunque esté fuera de pantalla: se trae a la vista
             if (!cand.length) return null;
-            const [, r] = cand[cand.length - 1];
+            const [el] = cand[cand.length - 1];
+            if (el.scrollIntoView) el.scrollIntoView({ block: "center", inline: "center" });
+            const r = el.getBoundingClientRect();
             return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         }""", [self.sel["enviar"], en_footer], None)
         if not punto:
@@ -617,6 +628,13 @@ class WhatsAppWeb:
         if not enviado:
             self._boton_enviar_vista(pagina, clic=True)
         if not self._esperar_que(lambda: not hay_vista(), 60):
+            info = self._js(pagina, """(sel) => {
+                const b = [...document.querySelectorAll(sel)].map(x => x.closest('button, [role="button"]') || x)
+                    .filter(x => !x.closest("#main footer")).map(x => x.getBoundingClientRect())
+                    .map(r => `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+                return `ventana ${innerWidth}x${innerHeight}; botones Enviar fuera del chat: ${b.join(" | ") || "ninguno"}`;
+            }""", self.sel["enviar"], "")
+            print(f"  Diagnóstico: {info}", flush=True)
             raise ErrorWhatsAppWeb("Las imágenes quedaron en la vista previa sin enviarse.")
 
     def _relojes(self, pagina) -> int:
