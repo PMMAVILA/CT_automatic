@@ -263,6 +263,15 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   quedaba fuera de la pantalla y la imagen nunca se enviaba. En Windows `chromium_sandbox=True` para
   que Playwright no agregue `--no-sandbox` (Edge mostraba una franja de aviso que además resta alto).
   Si la vista previa no se cierra, el registro muestra el tamaño de la ventana y dónde están los botones.
+- **Enviar desde la vista previa de imágenes** (el paso que más falló en la PC real): el botón es un
+  círculo abajo a la derecha (con el número de imágenes), sin aria-label fiable. `_JS_BOTON_VISTA`
+  toma, entre `SELECTORES["enviar"]` (amplio: `[data-icon*="send"]`, aria-label que empieza con
+  Enviar/Send), el visible **más abajo a la derecha** fuera de `#main footer` y `#side`, y verifica con
+  `elementFromPoint` que nada lo tape. WhatsApp ignora Enviar mientras prepara varias imágenes: hasta
+  5 intentos (clic real en el botón; si no, clic real en "Escribe un mensaje" + Enter). Si falla, el
+  registro trae `Diagnóstico:` con los botones, la esquina inferior derecha y los `data-icon` de la
+  página. La copia falsa reproduce la foto del usuario (botón sin aria-label, señuelo, 2,5 s ignorando);
+  con el código anterior la prueba falla igual que en la PC real.
 - **Clic REAL del mouse** en los botones Enviar (`_clic_real_enviar()`: coordenadas por JS +
   `pagina.mouse.click`): WhatsApp ignora los clics simulados (`isTrusted=false`); la copia falsa
   también los ignora. Para imágenes: 1) clic real en Enviar de la vista previa, 2) Enter, 3) clic simulado.

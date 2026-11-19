@@ -459,13 +459,24 @@ function abrir(chat) {
     });
   };
 }
-function vista(chat, n) {                     // vista previa SIN caja de comentario: solo el botón Enviar
+function vista(chat, n) {                     // vista previa como la real (foto del usuario)
+  // pantalla completa; ícono "send" de señuelo arriba; caja "Escribe un mensaje"; botón Enviar redondo
+  // abajo a la derecha SIN aria-label; durante 2.5 s (preparando imágenes) ignora clics y Enter
   const d = document.createElement("div"); d.className = "vista-medios";
-  d.innerHTML = '<div role="button" aria-label="Enviar" style="width:48px;height:48px;background:#0a0"><span data-icon="wds-ic-send-filled"></span></div>';
+  d.style.cssText = "position:fixed;inset:0;background:#eef";
+  d.innerHTML = `<span data-icon="send-dim" style="position:absolute;left:10px;top:10px;width:20px;height:20px"></span>
+    <div contenteditable="true" aria-label="Escribe un mensaje" style="position:absolute;left:40px;right:120px;bottom:90px;height:40px;background:#fff"></div>
+    <div role="button" style="position:absolute;right:30px;bottom:30px;width:56px;height:56px;border-radius:50%;background:#0a0">
+      <span data-icon="wds-ic-send-filled" style="display:block;width:24px;height:24px;margin:16px"></span></div>`;
   document.body.appendChild(d);
+  const desde = Date.now(), listo = () => Date.now() - desde > 2500;
+  const enviar = () => { registrar({chat, tipo: "imagenes", n}); d.remove(); pendiente(); };
   d.querySelector('[role="button"]').addEventListener("click", e => {
-    if (!e.isTrusted) return;                  // ignora clics simulados, como el WhatsApp real
-    registrar({chat, tipo: "imagenes", n}); d.remove(); pendiente();
+    if (!e.isTrusted || !listo()) return;      // ignora clics simulados y los de antes de terminar de preparar
+    enviar();
+  });
+  d.querySelector("[contenteditable]").addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.isTrusted && listo()) { e.preventDefault(); enviar(); }
   });
 }
 function pendiente() {                         // relojito que desaparece al "enviarse"

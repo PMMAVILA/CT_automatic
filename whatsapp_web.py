@@ -51,8 +51,8 @@ SELECTORES = {
     # aviso de "número no válido" al abrir /send?phone=
     "aviso": 'div[role="dialog"], [data-animate-modal-popup="true"]',
     # botón Enviar (avión): el del chat está en el footer; el de la vista previa de imágenes, fuera
-    "enviar": ('span[data-icon="send"], span[data-icon="wds-ic-send-filled"], button[aria-label="Enviar"], '
-               'div[role="button"][aria-label="Enviar"], button[aria-label="Send"], div[role="button"][aria-label="Send"]'),
+    "enviar": ('[data-icon*="send"], button[aria-label^="Enviar"], [role="button"][aria-label^="Enviar"], '
+               'button[aria-label^="Send"], [role="button"][aria-label^="Send"]'),
 }
 
 
@@ -358,8 +358,64 @@ class WhatsAppWeb:
         except Exception:
             return False
 
+    _JS_BOTON_VISTA = """(sel) => {
+        const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 &&
+            r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
+        const cand = [...document.querySelectorAll(sel)]
+            .map(x => x.closest('button, [role="button"]') || x)
+            .filter(x => !x.closest("#main footer") && !x.closest("#side") && vis(x));
+        if (!cand.length) return null;
+        // el de la vista previa está abajo a la derecha (en tu foto: el círculo verde con el número)
+        cand.sort((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+                              return (rb.right + rb.bottom) - (ra.right + ra.bottom); });
+        for (const el of cand) {
+            const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+            const hit = document.elementFromPoint(x, y);
+            if (hit && (el === hit || el.contains(hit) || hit.contains(el))) return { x, y };   // nada lo tapa
+        }
+        const r = cand[0].getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }"""
+
+    _JS_COMENTARIO = """() => {
+        // caja "Escribe un mensaje" / "Añade un comentario" de la vista previa (no la del chat ni el buscador)
+        const c = [...document.querySelectorAll('div[contenteditable="true"]')]
+            .filter(e => !e.closest("#main footer") && !e.closest("#side"))
+            .map(e => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.height > 0);
+        if (!c.length) return null;
+        const [, r] = c[c.length - 1];
+        return { x: r.left + Math.min(r.width / 2, 120), y: r.top + r.height / 2 };
+    }"""
+
+    def _clic_en(self, pagina, punto) -> bool:
+        if not punto:
+            return False
+        try:
+            pagina.mouse.click(punto["x"], punto["y"])
+            return True
+        except Exception:
+            return False
+
+    def _diagnostico_vista(self, pagina) -> str:
+        return self._js(pagina, """(sel) => {
+            const d = e => { const r = e.getBoundingClientRect();
+                return `${e.tagName.toLowerCase()}[icon=${e.getAttribute("data-icon") || (e.querySelector("[data-icon]") || {getAttribute(){return ""}}).getAttribute("data-icon")}`
+                     + ` label=${e.getAttribute("aria-label") || ""} role=${e.getAttribute("role") || ""}]`
+                     + ` @${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`; };
+            const envio = [...document.querySelectorAll(sel)].filter(e => !e.closest("#main footer")).slice(-6).map(d);
+            const esquina = [];
+            for (const [fx, fy] of [[60, 60], [90, 90], [40, 120], [120, 40]]) {
+                const e = document.elementFromPoint(innerWidth - fx, innerHeight - fy);
+                if (e) esquina.push(d(e.closest('button, [role="button"]') || e));
+            }
+            const iconos = [...new Set([...document.querySelectorAll("[data-icon]")].map(e => e.getAttribute("data-icon")))].slice(0, 60);
+            return `ventana ${innerWidth}x${innerHeight}; botones Enviar: ${envio.join(" | ") || "ninguno"}; `
+                 + `esquina inferior derecha: ${esquina.join(" | ")}; íconos en la página: ${iconos.join(", ")}`;
+        }""", self.sel["enviar"], "")
+
     def _hay_vista(self, pagina) -> bool:
-        return self._hay(pagina, self.sel["vista_previa"]) or self._boton_enviar_vista(pagina)
+        return (self._hay(pagina, self.sel["vista_previa"]) or self._boton_enviar_vista(pagina)
+                or bool(self._js(pagina, self._JS_COMENTARIO, None, None)))
 
     def _esperar_que(self, condicion, segundos: float) -> bool:
         fin = time.time() + segundos
@@ -616,25 +672,27 @@ class WhatsAppWeb:
             if not self._esperar_que(hay_vista, 30):
                 raise ErrorWhatsAppWeb("No apareció la vista previa de las imágenes.")
         time.sleep(1.5)                                # que terminen de cargar las miniaturas
-        # 1) clic real del mouse en Enviar de la vista previa; 2) Enter en el comentario; 3) clic simulado
+        # WhatsApp tarda en preparar varias imágenes y mientras tanto ignora Enviar: se reintenta.
+        # Cada intento: 1) clic REAL en el botón Enviar de la vista previa (el de abajo a la derecha);
+        # 2) clic real en "Escribe un mensaje" + Enter. Al final, clic simulado y una espera larga.
         cerrada = lambda: not hay_vista()
-        enviado = self._clic_real_enviar(pagina, en_footer=False) and self._esperar_que(cerrada, 6)
-        if not enviado and self._hay(pagina, vista):
-            print("  El clic en Enviar no cerró la vista previa; pruebo con Enter.", flush=True)
-            self._clic(pagina, vista)
-            self._enfocar(pagina, vista)
-            pagina.keyboard.press("Enter")
-            enviado = self._esperar_que(cerrada, 4)
+        enviado = False
+        for intento in range(1, 6):
+            if self._clic_en(pagina, self._js(pagina, self._JS_BOTON_VISTA, self.sel["enviar"], None)) \
+                    and self._esperar_que(cerrada, 4):
+                enviado = True
+                break
+            if self._clic_en(pagina, self._js(pagina, self._JS_COMENTARIO, None, None)):
+                pagina.keyboard.press("Enter")
+                if self._esperar_que(cerrada, 3):
+                    enviado = True
+                    break
+            print(f"  La vista previa sigue abierta (intento {intento} de 5); reintento…", flush=True)
+            time.sleep(1.0)
         if not enviado:
             self._boton_enviar_vista(pagina, clic=True)
-        if not self._esperar_que(lambda: not hay_vista(), 60):
-            info = self._js(pagina, """(sel) => {
-                const b = [...document.querySelectorAll(sel)].map(x => x.closest('button, [role="button"]') || x)
-                    .filter(x => !x.closest("#main footer")).map(x => x.getBoundingClientRect())
-                    .map(r => `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
-                return `ventana ${innerWidth}x${innerHeight}; botones Enviar fuera del chat: ${b.join(" | ") || "ninguno"}`;
-            }""", self.sel["enviar"], "")
-            print(f"  Diagnóstico: {info}", flush=True)
+        if not self._esperar_que(cerrada, 40):
+            print(f"  Diagnóstico: {self._diagnostico_vista(pagina)}", flush=True)
             raise ErrorWhatsAppWeb("Las imágenes quedaron en la vista previa sin enviarse.")
 
     def _relojes(self, pagina) -> int:
