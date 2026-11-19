@@ -35,6 +35,7 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
 
       - name: Prueba simulada (con Python)
+        timeout-minutes: 12
         run: python prueba_simulada.py
 
       - name: Construir ejecutable portable
@@ -42,6 +43,7 @@ jobs:
 
       # Con un PATH sin Python, para demostrar que el .exe no depende de él.
       - name: Autoprueba del ejecutable sin Python
+        timeout-minutes: 12
         shell: pwsh
         run: |
           $exe = (Resolve-Path "dist\CorteOportunidades\CorteOportunidades.exe").Path
