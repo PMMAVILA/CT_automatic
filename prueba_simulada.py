@@ -245,6 +245,11 @@ def verificar_auto_confirmar(tmp: Path) -> None:
         assert app.trabajo.ok and len(textos_a(DEST)) == 1 and reporte.leer_pendiente() is None
         assert not app.revisar_auto_confirmar(), "no hay nada pendiente: no debe hacer nada"
 
+        # 6) si el envío automático falla, no se reintenta sin fin (máximo 3 veces)
+        reporte.main(base + ["--sin-pausa", "--sin-espera"])
+        assert [reporte.permitir_intento_auto() for _ in range(4)] == [True, True, True, False]
+        reporte.descartar_pendiente()
+
 
 def verificar_tipos_y_programacion(tmp: Path) -> None:
     """Acumulado del mes vs avance del día, la programación horaria y el listado completo de asesores."""
@@ -528,23 +533,33 @@ function abrir(chat) {
     // en los grupos el Enter no envía (como cuando WhatsApp ignora la tecla): hay que usar el botón
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!CHATS.includes(chat)) enviarTexto(); }
   });
-  document.querySelector('[aria-label="Adjuntar"]').onclick = () => {
+  // arrastrar y soltar archivos sobre el chat abre la vista previa (solo un arrastre real)
+  const main = document.getElementById("main");
+  main.style.minHeight = "300px";
+  main.addEventListener("dragover", e => e.preventDefault());
+  main.addEventListener("drop", e => {
+    e.preventDefault();
+    if (e.isTrusted && e.dataTransfer.files.length) vista(chat, e.dataTransfer.files.length);
+  });
+  document.querySelector('[aria-label="Adjuntar"]').onclick = () => setTimeout(() => {   // menú lento (1.2 s)
     // menú como el real: el input de "Nuevo sticker" (image/*) ya está en la página, pero el de
-    // "Fotos y videos" NO existe hasta pulsar esa opción, que abre el diálogo de archivos
+    // "Fotos y videos" NO existe hasta pulsar esa opción, que abre el diálogo de archivos.
+    // En el chat 51944444444 el menú NO trae "Fotos y videos" (obliga a arrastrar y soltar).
     const menu = document.createElement("ul");
-    menu.innerHTML = `<li role="button" id="op-fotos" style="padding:8px;width:160px"><span>Fotos y videos</span></li>
-      <li role="button" style="padding:8px;width:160px"><span>Nuevo sticker</span><input type="file" accept="image/*" style="display:none"></li>`;
+    const conFotos = chat !== "51944444444";
+    menu.innerHTML = (conFotos ? `<li role="button" id="op-fotos" style="padding:8px;width:160px"><span>Fotos y videos</span></li>` : "")
+      + `<li role="button" style="padding:8px;width:160px"><span>Nuevo sticker</span><input type="file" accept="image/*" style="display:none"></li>`;
     document.body.appendChild(menu);
     const sticker = menu.querySelector("input");
     sticker.onchange = () => { registrar({chat, tipo: "sticker", n: sticker.files.length}); menu.remove(); pendiente(); };
-    menu.querySelector("#op-fotos").addEventListener("click", e => {
+    if (conFotos) menu.querySelector("#op-fotos").addEventListener("click", e => {
       if (!e.isTrusted) return;                // como el real: solo un clic de verdad abre el diálogo
       const fotos = document.createElement("input"); fotos.type = "file"; fotos.multiple = true;
       fotos.accept = "image/*,video/mp4,video/3gpp"; fotos.style.display = "none";
       fotos.onchange = () => { vista(chat, fotos.files.length); menu.remove(); fotos.remove(); };
       document.body.appendChild(fotos); fotos.click();
     });
-  };
+  }, 1200);
 }
 function vista(chat, n) {                     // vista previa como la real (foto del usuario)
   // pantalla completa; ícono "send" de señuelo arriba; caja "Escribe un mensaje"; botón Enviar redondo
@@ -669,6 +684,11 @@ def verificar_whatsapp_web(tmp: Path) -> None:
         wf.enviar(texto, "", imagenes, ["51933333333"])
         assert wf._en_fondo, "debió enviar en segundo plano"
         assert [r["tipo"] for r in registro] == ["texto", "imagenes"], registro
+
+        # Sin la opción "Fotos y videos" en el menú: las imágenes se arrastran y sueltan sobre el chat
+        registro.clear()
+        wa.enviar(texto, "", imagenes, ["51944444444"])
+        assert [r["tipo"] for r in registro] == ["texto", "imagenes"], f"no envió las imágenes arrastrándolas: {registro}"
 
         # Reintento: lo que ya salió no se repite (el error de ayer: mismo corte 2 veces al mismo número)
         registro.clear()

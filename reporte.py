@@ -43,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.9.0"
+__version__ = "1.9.1"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -669,10 +669,31 @@ def vence_pendiente(cfg: dict, p: dict | None = None) -> datetime | None:
         return None
 
 
+MAX_INTENTOS_AUTO = 3
+
+
+def permitir_intento_auto(p: dict | None = None) -> bool:
+    """Cuenta los envíos automáticos de un mismo pendiente: si fallan, no reintentar sin fin
+    (la interfaz revisa cada 15 s). Tras MAX_INTENTOS_AUTO queda esperando a que lo confirmes."""
+    p = p or leer_pendiente()
+    if not p:
+        return False
+    n = int(p.get("auto_intentos", 0))
+    if n >= MAX_INTENTOS_AUTO:
+        return False
+    p["auto_intentos"] = n + 1
+    (PENDIENTE / "pendiente.json").write_text(json.dumps(p, ensure_ascii=False, indent=2), encoding="utf-8")
+    return True
+
+
 def auto_confirmar_si_vencio(cfg: dict) -> bool:
     """Si la prueba lleva más de auto_confirmar_min sin confirmarse ni descartarse, se envía."""
     vence = vence_pendiente(cfg)
     if vence and datetime.now() >= vence:
+        if not permitir_intento_auto():
+            print(f"El envío automático ya falló {MAX_INTENTOS_AUTO} veces: queda pendiente hasta que lo "
+                  "confirmes o descartes.")
+            return False
         print(f"Pasaron {minutos_auto(cfg):g} min sin confirmación: se envía automáticamente a los destinatarios.")
         return confirmar_pendiente(cfg)
     return False

@@ -298,7 +298,13 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   (`SELECTORES["opcion_fotos"]`, por texto) dentro de `pagina.expect_file_chooser()` y se le entregan
   las imágenes al diálogo interceptado. El pegado sintético de imágenes NO funciona en el real.
   La copia falsa reproduce todo eso (input de sticker presente, el de fotos solo tras un clic real,
-  pegado simulado de imágenes ignorado).
+  pegado simulado de imágenes ignorado). El menú tarda en aparecer (sobre todo tras recargar el chat
+  de un número): se espera la opción hasta 6 s y se re-pulsa Adjuntar a los 3 s (la copia falsa la
+  muestra a los 1,2 s). Si aun así no está: **arrastrar y soltar** las imágenes sobre `#main` con
+  `Input.dispatchDragEvent` por CDP (evento real, `isTrusted`; llegan como fotos) y recién después el
+  pegado. La copia falsa tiene un chat sin la opción "Fotos y videos" que obliga a arrastrar.
+- Confirmación automática fallida: `permitir_intento_auto()` cuenta los intentos en `pendiente.json`
+  (máximo 3) para que la interfaz no reintente cada 15 s sin fin.
 - Un destino que falla no frena a los demás; al final se lanza `ErrorWhatsAppWeb` con el resumen
   y queda captura en `whatsapp_error.png`.
 - Los selectores están en `SELECTORES` y se pueden sobrescribir en `whatsapp_web.selectores`

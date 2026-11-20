@@ -360,9 +360,24 @@ class WhatsAppWeb:
         En WhatsApp Web el input de "Fotos y videos" no existe hasta pulsar esa opción del menú, y
         al pulsarla se abre el diálogo de archivos de Windows: se intercepta (Playwright) y se le
         dan las imágenes sin que aparezca."""
-        if not (self._clic_real_enviar_selector(pagina, self.sel["adjuntar"]) or self._clic(pagina, self.sel["adjuntar"])):
+        abrir_menu = lambda: (self._clic_real_enviar_selector(pagina, self.sel["adjuntar"])
+                              or self._clic(pagina, self.sel["adjuntar"]))
+        if not abrir_menu():
             return ""
-        time.sleep(0.8)
+        # el menú tarda en aparecer (sobre todo tras recargar el chat): se espera hasta 6 s la opción
+        # "Fotos y videos" (o un input de fotos) y, si a los 3 s no está, se vuelve a pulsar Adjuntar
+        hay_opcion = lambda: bool(self._js(pagina, """(patron) => { const re = new RegExp(patron, "i");
+            return [...document.querySelectorAll('li, [role="button"], [role="menuitem"], span, div')]
+                .some(e => { const t = (e.innerText || "").trim(); const r = e.getBoundingClientRect();
+                             return t && t.length < 40 && re.test(t) && r.width > 0 && r.height > 0; }); }""",
+            self.sel["opcion_fotos"], False)) or bool(self._js(pagina, """() => [...document.querySelectorAll(
+                'input[type="file"]')].some(x => /video/i.test(x.accept || ""))""", None, False))
+        if not self._esperar_que(hay_opcion, 3):
+            pagina.keyboard.press("Escape")
+            time.sleep(0.4)
+            abrir_menu()
+            self._esperar_que(hay_opcion, 3)
+        time.sleep(0.3)
         # a) ya hay un input de fotos y videos en la página
         if self._poner_archivos(pagina, self.sel["input_imagen"], imagenes):
             return "input de Fotos y videos"
@@ -376,6 +391,25 @@ class WhatsAppWeb:
         except Exception as e:
             print(f"  No pude usar la opción Fotos y videos: {str(e).splitlines()[0]}", flush=True)
             return ""
+
+    def _soltar_archivos(self, pagina, imagenes: list[Path]) -> bool:
+        """Arrastra y suelta las imágenes sobre el chat como lo haría una persona desde una carpeta
+        (evento real del navegador por CDP Input.dispatchDragEvent, no simulado). WhatsApp las
+        recibe como FOTOS y abre la vista previa. No depende del menú Adjuntar."""
+        punto = self._js(pagina, """() => { const m = document.querySelector("#main") || document.body;
+            const r = m.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }""", None, None)
+        if not punto:
+            return False
+        datos = {"items": [], "files": [str(Path(x).resolve()) for x in imagenes], "dragOperationsMask": 1}
+        try:
+            cdp = pagina.context.new_cdp_session(pagina)
+            for tipo in ("dragEnter", "dragOver", "drop"):
+                cdp.send("Input.dispatchDragEvent", {"type": tipo, "x": punto["x"], "y": punto["y"], "data": datos})
+            return True
+        except Exception as e:
+            print(f"  No se pudo arrastrar y soltar: {str(e).splitlines()[0]}", flush=True)
+            return False
 
     def _clic_real_enviar_selector(self, pagina, selector: str) -> bool:
         """Clic real del mouse en el último elemento visible que coincide con el selector CSS."""
@@ -707,12 +741,17 @@ class WhatsAppWeb:
             inputs = self._js(pagina, "() => [...document.querySelectorAll('input[type=file]')]"
                                       ".map(x => x.accept || '*').join(' | ')", None, "") or "ninguno"
             print(f"  Adjuntar no abrió la vista previa ({como or 'sin opción Fotos y videos'}; "
-                  f"inputs de archivo: {inputs}). Pruebo pegando las imágenes.", flush=True)
+                  f"inputs de archivo: {inputs}). Pruebo arrastrando las imágenes al chat.", flush=True)
             pagina.keyboard.press("Escape")
-            self._activar(pagina)
-            self._pegar(pagina, self.sel["mensaje"], archivos=imagenes)
-            if not self._esperar_que(hay_vista, 30):
-                raise ErrorWhatsAppWeb("No apareció la vista previa de las imágenes.")
+            time.sleep(0.4)
+            if self._soltar_archivos(pagina, imagenes) and self._esperar_que(hay_vista, 15):
+                print("  Imágenes adjuntadas arrastrándolas al chat.", flush=True)
+            else:
+                print("  Arrastrar no abrió la vista previa; pruebo pegándolas.", flush=True)
+                self._activar(pagina)
+                self._pegar(pagina, self.sel["mensaje"], archivos=imagenes)
+                if not self._esperar_que(hay_vista, 20):
+                    raise ErrorWhatsAppWeb("No apareció la vista previa de las imágenes.")
         time.sleep(1.5)                                # que terminen de cargar las miniaturas
         # WhatsApp tarda en preparar varias imágenes y mientras tanto ignora Enviar: se reintenta.
         # Cada intento: 1) clic REAL en el botón Enviar de la vista previa (el de abajo a la derecha);

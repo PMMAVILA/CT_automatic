@@ -279,6 +279,8 @@ class App:
             return False
         if not vence or datetime.now() < vence or self.trabajo.en_curso:
             return False
+        if not reporte.permitir_intento_auto():          # ya falló varias veces: esperar al usuario
+            return False
         ok, _ = self.lanzar("confirmar")
         if ok:
             print("Pasó el tiempo sin confirmación: se envía el corte automáticamente.", flush=True)
