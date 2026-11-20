@@ -303,6 +303,17 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   muestra a los 1,2 s). Si aun así no está: **arrastrar y soltar** las imágenes sobre `#main` con
   `Input.dispatchDragEvent` por CDP (evento real, `isTrusted`; llegan como fotos) y recién después el
   pegado. La copia falsa tiene un chat sin la opción "Fotos y videos" que obliga a arrastrar.
+  La opción se reconoce por su texto **o por su ícono** (`data-icon` con image/photo/media, nunca
+  sticker/documento: `_JS_OPCION_FOTOS`, `SELECTORES["icono_fotos"]`); si no aparece, el registro trae
+  `Diagnóstico del menú Adjuntar:` con el texto e íconos de cada opción visible. La copia falsa tiene un
+  chat cuya opción solo se reconoce por el ícono. El arrastre se hace con pausas, como una persona.
+- **No recargar ni cerrar antes de que llegue** (`_esperar_entrega()`): tras cada envío se espera a que
+  aparezca la burbuja nueva (`SELECTORES["saliente"]`, `.message-out`) y a que termine de subir (sin
+  `SELECTORES["subiendo"]`: círculo de carga / relojito) con su ✓, hasta 5 min para imágenes. Recién
+  entonces se marca como enviada y se pasa al siguiente destino (que recarga la página) o se cierra Edge:
+  si se navega mientras se suben, las imágenes se pierden. Tras recargar un chat se esperan 3 s a que la
+  página termine de armarse antes de abrir Adjuntar. La copia falsa sube las imágenes en 4 s y solo
+  entonces las registra (con el código anterior la prueba falla igual que en la PC real).
 - Confirmación automática fallida: `permitir_intento_auto()` cuenta los intentos en `pendiente.json`
   (máximo 3) para que la interfaz no reintente cada 15 s sin fin.
 - Un destino que falla no frena a los demás; al final se lanza `ErrorWhatsAppWeb` con el resumen

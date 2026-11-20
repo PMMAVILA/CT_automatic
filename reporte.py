@@ -43,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.9.1"
+__version__ = "1.9.2"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.

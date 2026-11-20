@@ -519,7 +519,7 @@ function abrir(chat) {
   // en los grupos hay un mensaje viejo trabado con el relojito para siempre (como en el WhatsApp real)
   if (CHATS.includes(chat)) { const v = document.createElement("span"); v.setAttribute("data-icon", "msg-time");
     document.getElementById("msgs").appendChild(v); }
-  const enviarTexto = () => { registrar({chat, tipo: "texto", texto: caja.innerText}); caja.innerText = ""; pendiente(); };
+  const enviarTexto = () => { registrar({chat, tipo: "texto", texto: caja.innerText}); caja.innerText = ""; burbuja(300, 400); };
   // como WhatsApp: el botón Enviar ignora los clics simulados por JavaScript (isTrusted = false)
   document.getElementById("enviar-texto").onclick = e => { if (e.isTrusted) enviarTexto(); };
   const caja = document.getElementById("caja");
@@ -547,11 +547,14 @@ function abrir(chat) {
     // En el chat 51944444444 el menú NO trae "Fotos y videos" (obliga a arrastrar y soltar).
     const menu = document.createElement("ul");
     const conFotos = chat !== "51944444444";
-    menu.innerHTML = (conFotos ? `<li role="button" id="op-fotos" style="padding:8px;width:160px"><span>Fotos y videos</span></li>` : "")
+    // en el chat 51955555555 la opción no dice "Fotos y videos": solo se reconoce por su ícono
+    const etiqueta = chat === "51955555555" ? "Imágenes" : "Fotos y videos";
+    menu.innerHTML = `<li role="button" style="padding:8px;width:160px"><span data-icon="document-refreshed"></span><span>Documento</span></li>`
+      + (conFotos ? `<li role="button" id="op-fotos" style="padding:8px;width:160px"><span data-icon="media-refreshed"></span><span>${etiqueta}</span></li>` : "")
       + `<li role="button" style="padding:8px;width:160px"><span>Nuevo sticker</span><input type="file" accept="image/*" style="display:none"></li>`;
     document.body.appendChild(menu);
     const sticker = menu.querySelector("input");
-    sticker.onchange = () => { registrar({chat, tipo: "sticker", n: sticker.files.length}); menu.remove(); pendiente(); };
+    sticker.onchange = () => { registrar({chat, tipo: "sticker", n: sticker.files.length}); menu.remove(); burbuja(300, 400); };
     if (conFotos) menu.querySelector("#op-fotos").addEventListener("click", e => {
       if (!e.isTrusted) return;                // como el real: solo un clic de verdad abre el diálogo
       const fotos = document.createElement("input"); fotos.type = "file"; fotos.multiple = true;
@@ -572,7 +575,9 @@ function vista(chat, n) {                     // vista previa como la real (foto
       <span data-icon="wds-ic-send-filled" style="display:block;width:24px;height:24px;margin:16px"></span></div>`;
   document.body.appendChild(d);
   const desde = Date.now(), listo = () => Date.now() - desde > 2500;
-  const enviar = () => { registrar({chat, tipo: "imagenes", n}); d.remove(); pendiente(); };
+  // como el real: la burbuja tarda en aparecer y las imágenes se SUBEN unos segundos (círculo de
+  // carga); recién al terminar llegan. Si la página se recarga o se cierra antes, se pierden.
+  const enviar = () => { d.remove(); burbuja(1500, 4000, () => registrar({chat, tipo: "imagenes", n})); };
   d.querySelector('[role="button"]').addEventListener("click", e => {
     if (!e.isTrusted || !listo()) return;      // ignora clics simulados y los de antes de terminar de preparar
     enviar();
@@ -581,9 +586,13 @@ function vista(chat, n) {                     // vista previa como la real (foto
     if (e.key === "Enter" && e.isTrusted && listo()) { e.preventDefault(); enviar(); }
   });
 }
-function pendiente() {                         // relojito que desaparece al "enviarse"
-  const s = document.createElement("span"); s.setAttribute("data-icon", "msg-time");
-  document.getElementById("msgs").appendChild(s); setTimeout(() => s.remove(), 400);
+function burbuja(aparece, sube, alLlegar) {      // mensaje enviado: aparece, se sube (relojito/carga) y llega (✓✓)
+  setTimeout(() => {
+    const m = document.createElement("div"); m.className = "message-out";
+    m.innerHTML = '<span data-icon="media-cancel"></span><span data-icon="msg-time"></span>';
+    document.getElementById("msgs").appendChild(m);
+    setTimeout(() => { m.innerHTML = '<span data-icon="msg-dblcheck"></span>'; if (alLlegar) alLlegar(); }, sube);
+  }, aparece);
 }
 render();
 </script></body></html>"""
@@ -684,6 +693,11 @@ def verificar_whatsapp_web(tmp: Path) -> None:
         wf.enviar(texto, "", imagenes, ["51933333333"])
         assert wf._en_fondo, "debió enviar en segundo plano"
         assert [r["tipo"] for r in registro] == ["texto", "imagenes"], registro
+
+        # La opción no dice "Fotos y videos" (solo su ícono la identifica): igual se encuentra
+        registro.clear()
+        wa.enviar(texto, "", imagenes, ["51955555555"])
+        assert [r["tipo"] for r in registro] == ["texto", "imagenes"], f"no reconoció la opción por el ícono: {registro}"
 
         # Sin la opción "Fotos y videos" en el menú: las imágenes se arrastran y sueltan sobre el chat
         registro.clear()

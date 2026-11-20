@@ -41,13 +41,20 @@ SELECTORES = {
                  '#main span[data-icon="attach-menu-plus"], #main span[data-icon="clip"]'),
     "input_imagen": 'input[type="file"][accept*="image"]',
     # opción "Fotos y videos" del menú Adjuntar (por su texto; en varios idiomas)
-    "opcion_fotos": r"fotos y v[ií]deos|photos (&|and|y) videos|fotos e v[ií]deos|^fotos$|^photos$",
+    "opcion_fotos": r"fotos y v[ií]deos|photos (&|and|y) videos|fotos e v[ií]deos|^fotos$|^photos$|galer[ií]a|gallery",
+    # íconos de la opción "Fotos y videos" (por si el texto no se puede leer o cambia)
+    "icono_fotos": r"image|photo|media|gallery|galeria",
+    "icono_no_fotos": r"sticker|document|camera|camara|contact|poll|event|audio|ptt",
     # vista previa de las imágenes antes de enviarlas (su caja de comentario)
     "vista_previa": ('div[role="dialog"] div[contenteditable="true"], '
                      'div[contenteditable="true"][aria-label*="comentario" i], '
                      'div[contenteditable="true"][aria-label*="caption" i]'),
     # mensaje todavía enviándose (relojito)
     "pendiente": '#main span[data-icon="msg-time"], #main span[data-icon="msg-time-light"]',
+    # mensajes que enviaste (burbujas a la derecha) y señales de que una imagen todavía se sube
+    "saliente": "#main .message-out",
+    "subiendo": ('[data-icon*="cancel"], [role="progressbar"], [data-icon*="upload"], '
+                 '[data-icon="msg-time"], [data-icon="msg-time-light"]'),
     # aviso de "número no válido" al abrir /send?phone=
     "aviso": 'div[role="dialog"], [data-animate-modal-popup="true"]',
     # botón Enviar (avión): el del chat está en el footer; el de la vista previa de imágenes, fuera
@@ -331,6 +338,32 @@ class WhatsAppWeb:
         except Exception:
             return False
 
+    # Opciones visibles del menú Adjuntar: [elemento, texto, íconos]. La de fotos se reconoce por su
+    # texto ("Fotos y videos") o por su ícono (image/photo/media), nunca la de stickers/documentos.
+    _JS_OPCION_FOTOS = """([patron, icono, noIcono, accion]) => {
+        const re = new RegExp(patron, "i"), ri = new RegExp(icono, "i"), rn = new RegExp(noIcono, "i");
+        const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 &&
+                           r.top < innerHeight && r.left < innerWidth && r.bottom > 0 && r.right > 0; };
+        const items = [...document.querySelectorAll('li, [role="button"], [role="menuitem"], [role="option"]')]
+            .filter(e => !e.closest("#side") && !e.closest("#main footer") && vis(e))
+            .map(e => { const t = (e.innerText || e.getAttribute("aria-label") || "").trim().replace(/\\s+/g, " ");
+                        const ic = [...e.querySelectorAll("[data-icon]")].map(x => x.getAttribute("data-icon"))
+                                   .concat(e.getAttribute("data-icon") ? [e.getAttribute("data-icon")] : []);
+                        return [e, t, ic]; })
+            .filter(([, t]) => t.length < 40);
+        if (accion === "listar") return items.slice(0, 20).map(([, t, ic]) => `${t || "(sin texto)"} [${ic.join(",")}]`).join(" | ");
+        let elegido = items.find(([, t]) => re.test(t));
+        if (!elegido) elegido = items.find(([, t, ic]) => ic.some(x => ri.test(x)) && !ic.some(x => rn.test(x))
+                                                          && !/sticker|document|c[aá]mara|camera/i.test(t));
+        if (!elegido) return null;
+        const r = elegido[0].getBoundingClientRect();
+        return { x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 };
+    }"""
+
+    def _opcion_fotos(self, pagina, accion: str = "buscar"):
+        return self._js(pagina, self._JS_OPCION_FOTOS, [self.sel["opcion_fotos"], self.sel["icono_fotos"],
+                                                       self.sel["icono_no_fotos"], accion], None)
+
     def _clic_real_texto(self, pagina, patron: str) -> bool:
         """Clic REAL del mouse en el elemento visible cuyo texto coincide con 'patron' (regex, sin
         mayúsculas). Se usa para la opción "Fotos y videos" del menú Adjuntar."""
@@ -366,12 +399,8 @@ class WhatsAppWeb:
             return ""
         # el menú tarda en aparecer (sobre todo tras recargar el chat): se espera hasta 6 s la opción
         # "Fotos y videos" (o un input de fotos) y, si a los 3 s no está, se vuelve a pulsar Adjuntar
-        hay_opcion = lambda: bool(self._js(pagina, """(patron) => { const re = new RegExp(patron, "i");
-            return [...document.querySelectorAll('li, [role="button"], [role="menuitem"], span, div')]
-                .some(e => { const t = (e.innerText || "").trim(); const r = e.getBoundingClientRect();
-                             return t && t.length < 40 && re.test(t) && r.width > 0 && r.height > 0; }); }""",
-            self.sel["opcion_fotos"], False)) or bool(self._js(pagina, """() => [...document.querySelectorAll(
-                'input[type="file"]')].some(x => /video/i.test(x.accept || ""))""", None, False))
+        hay_opcion = lambda: bool(self._opcion_fotos(pagina)) or bool(self._js(pagina, """() =>
+            [...document.querySelectorAll('input[type="file"]')].some(x => /video/i.test(x.accept || ""))""", None, False))
         if not self._esperar_que(hay_opcion, 3):
             pagina.keyboard.press("Escape")
             time.sleep(0.4)
@@ -384,7 +413,9 @@ class WhatsAppWeb:
         # b) pulsar "Fotos y videos" y entregar las imágenes al diálogo de archivos
         try:
             with pagina.expect_file_chooser(timeout=8_000) as elegido:
-                if not self._clic_real_texto(pagina, self.sel["opcion_fotos"]):
+                if not self._clic_en(pagina, self._opcion_fotos(pagina)):
+                    menu = self._opcion_fotos(pagina, "listar") or "el menú no está abierto"
+                    print(f"  Diagnóstico del menú Adjuntar: {menu}", flush=True)
                     raise ErrorWhatsAppWeb("no encontré la opción Fotos y videos")
             elegido.value.set_files([str(x) for x in imagenes])
             return "opción Fotos y videos"
@@ -404,8 +435,18 @@ class WhatsAppWeb:
         datos = {"items": [], "files": [str(Path(x).resolve()) for x in imagenes], "dragOperationsMask": 1}
         try:
             cdp = pagina.context.new_cdp_session(pagina)
-            for tipo in ("dragEnter", "dragOver", "drop"):
-                cdp.send("Input.dispatchDragEvent", {"type": tipo, "x": punto["x"], "y": punto["y"], "data": datos})
+            x, y = punto["x"], punto["y"]
+            # como una persona: entra, se mueve un poco (WhatsApp dibuja el recuadro "suelta aquí")
+            # y recién después suelta
+            cdp.send("Input.dispatchDragEvent", {"type": "dragEnter", "x": x - 40, "y": y - 40, "data": datos})
+            for k in range(6):
+                time.sleep(0.15)
+                cdp.send("Input.dispatchDragEvent", {"type": "dragOver", "x": x - 40 + k * 8, "y": y - 40 + k * 8,
+                                                     "data": datos})
+            time.sleep(0.5)
+            cdp.send("Input.dispatchDragEvent", {"type": "dragOver", "x": x, "y": y, "data": datos})
+            time.sleep(0.3)
+            cdp.send("Input.dispatchDragEvent", {"type": "drop", "x": x, "y": y, "data": datos})
             return True
         except Exception as e:
             print(f"  No se pudo arrastrar y soltar: {str(e).splitlines()[0]}", flush=True)
@@ -628,11 +669,18 @@ class WhatsAppWeb:
             if not ya_cargado:
                 pagina.goto(self._url_chat(destino), wait_until="domcontentloaded", timeout=60_000)
                 self._activar(pagina)
+                recargado = True
+            else:
+                recargado = ya_cargado
             # Mientras abre el chat, WhatsApp muestra un cartel "Iniciando chat… Cancelar": NO es un
             # error. Solo cuenta como error un aviso distinto que siga ahí 3 s (p. ej. número no válido).
             fin, aviso_desde = time.time() + 90, None
             while time.time() < fin:
                 if self._hay(pagina, caja):
+                    if recargado:
+                        # recién cargada, WhatsApp sigue armando la página (el menú Adjuntar sale
+                        # incompleto): se deja asentar antes de usarla
+                        time.sleep(3.0)
                     return
                 aviso = " ".join(self._texto(pagina, self.sel["aviso"]).split())
                 if aviso and not re.search(CARGANDO, aviso, re.IGNORECASE):
@@ -780,6 +828,48 @@ class WhatsAppWeb:
         """Cantidad de mensajes con el relojito de 'pendiente' en el chat abierto."""
         return int(self._js(pagina, "s => document.querySelectorAll(s).length", self.sel["pendiente"], 0) or 0)
 
+    def _salientes(self, pagina) -> int:
+        return int(self._js(pagina, "s => document.querySelectorAll(s).length", self.sel["saliente"], 0) or 0)
+
+    _JS_ENTREGA = """([saliente, antes, subiendo]) => {
+        const nuevos = [...document.querySelectorAll(saliente)].slice(antes);
+        if (!nuevos.length) return "nada";
+        if (nuevos.some(m => m.querySelector(subiendo))) return "subiendo";
+        return nuevos.every(m => m.querySelector('[data-icon*="check"]')) ? "entregado" : "sin_marca";
+    }"""
+
+    def _esperar_entrega(self, pagina, salientes_antes: int, relojes_antes: int, imagenes: bool = False) -> None:
+        """Espera a que el mensaje recién enviado SALGA DE VERDAD antes de recargar la página o cerrar
+        Edge: si se navega mientras las imágenes se suben, la subida se corta y nunca llegan.
+        1) que aparezca la burbuja nueva en el chat; 2) que termine de subir (sin círculo de carga
+        ni relojito) y tenga su ✓ (o lleve 6 s sin nada pendiente)."""
+        tipo = "las imágenes" if imagenes else "el texto"
+        if not self._esperar_que(lambda: self._salientes(pagina) > salientes_antes, 30):
+            # no se reconoce la burbuja (WhatsApp cambió su página): esperar de más por seguridad
+            print(f"  Aviso: no veo {tipo} en el chat; espero {20 if imagenes else 4} s por seguridad.", flush=True)
+            time.sleep(20 if imagenes else 4)
+            self._esperar_envio(pagina, relojes_antes)
+            return
+        limite = 300 if imagenes else 90
+        fin, libre_desde, avisado = time.time() + limite, None, False
+        while time.time() < fin:
+            estado = self._js(pagina, self._JS_ENTREGA, [self.sel["saliente"], salientes_antes, self.sel["subiendo"]], "")
+            if estado == "subiendo" or self._relojes(pagina) > relojes_antes:
+                libre_desde = None
+                if imagenes and not avisado and time.time() > fin - limite + 15:
+                    print("  Las imágenes se siguen subiendo; espero a que terminen…", flush=True)
+                    avisado = True
+            elif estado == "entregado":
+                time.sleep(1.0)
+                return
+            else:
+                libre_desde = libre_desde or time.time()
+                if time.time() - libre_desde >= 6:
+                    return
+            time.sleep(0.5)
+        print(f"  Aviso: después de {limite} s {tipo} sigue(n) subiendo (¿internet lento o el celular sin "
+              "conexión?). Sigo con el siguiente.", flush=True)
+
     def _esperar_envio(self, pagina, antes: int = 0, limite: int = 90) -> None:
         """Espera a que salgan los mensajes RECIÉN enviados: puede haber mensajes viejos del chat
         trabados con el relojito para siempre, así que se compara con los que había 'antes'.
@@ -843,14 +933,18 @@ class WhatsAppWeb:
                             if hecho(texto, destino, "texto"):
                                 paso("el texto ya se había enviado; no se repite")
                             else:
+                                salientes = self._salientes(pagina)
                                 self._enviar_texto(pagina, texto)
                                 marcar(texto, destino, "texto")
-                                self._esperar_envio(pagina, antes)
+                                self._esperar_entrega(pagina, salientes, antes)
                                 paso("texto enviado")
                             if imagenes:
+                                salientes = self._salientes(pagina)
                                 self._enviar_imagenes(pagina, imagenes)
+                                # NO pasar al siguiente (recargar la página o cerrar Edge) hasta
+                                # que las imágenes terminen de subir
+                                self._esperar_entrega(pagina, salientes, antes, imagenes=True)
                                 marcar(texto, destino, "imagenes")
-                                self._esperar_envio(pagina, antes)
                                 paso(f"{len(imagenes)} imagen(es) enviadas")
                             enviados.append(destino)
                             print(f"Enviado a {destino}")
