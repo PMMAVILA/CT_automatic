@@ -76,6 +76,18 @@ _JS_MARCA = """(() => {
 })();""" % repr(MARCA)
 
 
+def _fuera_de_pantalla() -> int:
+    """Coordenada X a la derecha de TODOS los monitores (la ventana queda abierta pero no se ve)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            m = ctypes.windll.user32.GetSystemMetrics
+            return int(m(76) + m(78) + 200)           # SM_XVIRTUALSCREEN + SM_CXVIRTUALSCREEN
+        except Exception:
+            pass
+    return 4000
+
+
 def ventana_al_frente(fragmento: str = MARCA) -> int:
     """Windows: restaura, maximiza y pone al frente las ventanas cuyo título contiene 'fragmento'.
     Devuelve cuántas encontró (0 en otros sistemas)."""
@@ -133,6 +145,9 @@ class WhatsAppWeb:
             self.perfil = base / self.perfil
         self.navegador = str(w.get("navegador") or "msedge")
         self.visible = bool(w.get("visible", True))
+        # segundo plano: ventana de Edge fuera de la pantalla y sin quitarte el foco (tú sigues trabajando)
+        self.segundo_plano = bool(w.get("segundo_plano", True))
+        self._en_fondo = False
         self.espera_qr = int(w.get("espera_qr_seg", 180))
         self.sel = {**SELECTORES, **(w.get("selectores") or {})}
         self.captura = base / "whatsapp_error.png"
@@ -154,6 +169,13 @@ class WhatsAppWeb:
             # de la vista previa de imágenes) quedaba fuera de la pantalla y nunca se pulsaba.
             opciones.pop("viewport", None)
             opciones["no_viewport"] = True
+        if visible and self.segundo_plano and not getattr(self, "_forzar_frente", False):
+            x = _fuera_de_pantalla()
+            opciones["args"] = [a for a in opciones["args"] if a != "--start-maximized"] + [
+                f"--window-position={x},0", "--window-size=1366,900"]
+            self._en_fondo = True
+        else:
+            self._en_fondo = False
         if os.name == "nt":
             # Sin esto Playwright agrega --no-sandbox y Edge muestra una franja de aviso que además
             # le quita alto a la página. En Windows el sandbox funciona sin permisos especiales.
@@ -191,7 +213,11 @@ class WhatsAppWeb:
             try:
                 ventana = self._cdp.send("Browser.getWindowForTarget")["windowId"]
                 self._cdp.send("Browser.setWindowBounds", {"windowId": ventana, "bounds": {"windowState": "normal"}})
-                self._cdp.send("Browser.setWindowBounds", {"windowId": ventana, "bounds": {"windowState": "maximized"}})
+                if self._en_fondo:                    # abierta (no minimizada) pero fuera de la pantalla
+                    self._cdp.send("Browser.setWindowBounds", {"windowId": ventana, "bounds": {
+                        "left": _fuera_de_pantalla(), "top": 0, "width": 1366, "height": 900}})
+                else:
+                    self._cdp.send("Browser.setWindowBounds", {"windowId": ventana, "bounds": {"windowState": "maximized"}})
             except Exception:
                 pass                                  # sin ventana (modo oculto)
             for metodo, params in (("Emulation.setFocusEmulationEnabled", {"enabled": True}),
@@ -202,6 +228,12 @@ class WhatsAppWeb:
                     pass
         except Exception:
             pass
+        if self._en_fondo:
+            if not getattr(self, "_avisado_ventana", False):
+                print("  Enviando en segundo plano (la ventana de Edge queda fuera de la pantalla; "
+                      "puedes seguir trabajando).", flush=True)
+                self._avisado_ventana = True
+            return
         try:
             pagina.bring_to_front()
         except Exception:
@@ -215,6 +247,12 @@ class WhatsAppWeb:
                 print("  Ventana de Edge traída al frente." if n else
                       "  Aviso: no encontré la ventana de Edge para traerla al frente.", flush=True)
                 self._avisado_ventana = True
+
+    def _mostrar(self, pagina) -> None:
+        """Sale del segundo plano: trae la ventana a la pantalla, al frente y maximizada."""
+        self._en_fondo = False
+        self._avisado_ventana = False
+        self._activar(pagina)
 
     # Helpers que trabajan con JavaScript simple dentro de la página, SIN los chequeos de
     # visibilidad de Playwright (locator.click/wait_for usan element.checkVisibility, que no existe
@@ -517,7 +555,11 @@ class WhatsAppWeb:
         """Abre WhatsApp Web visible para escanear el QR (o comprobar que ya está vinculado)."""
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            contexto = self._abrir(p, visible=True)
+            self._forzar_frente = True                # para el QR hay que ver la ventana
+            try:
+                contexto = self._abrir(p, visible=True)
+            finally:
+                self._forzar_frente = False
             try:
                 pagina = self._pagina(contexto)
                 pagina.goto("about:blank")
@@ -734,7 +776,11 @@ class WhatsAppWeb:
         if not trabajos:
             print("Todo ya estaba enviado.")
             return
-        marcar = lambda texto, destino, parte: progreso and progreso(f"{clave_lote(texto)}|{destino}|{parte}")
+        def marcar(texto, destino, parte):
+            clave = f"{clave_lote(texto)}|{destino}|{parte}"
+            omitir.add(clave)                       # un reintento no lo repite
+            if progreso:
+                progreso(clave)
         enviados, fallas = [], []
         with sync_playwright() as p:
             contexto = self._abrir(p, self.visible)
@@ -747,30 +793,41 @@ class WhatsAppWeb:
                 self._esperar_sesion(pagina, self.visible, self.espera_qr, url_inicial)
                 self._marcar_vinculado()
                 for i, (texto, imagenes, destino) in enumerate(trabajos):
-                    try:
-                        t0 = time.time()
-                        paso = lambda m: print(f"  {destino}: {m} ({time.time() - t0:.0f} s)", flush=True)
-                        self._abrir_chat(pagina, destino, ya_cargado=(i == 0 and url_inicial is not None))
-                        antes = self._relojes(pagina)
-                        paso("chat abierto" + (f", {antes} mensaje(s) viejos pendientes" if antes else ""))
-                        if hecho(texto, destino, "texto"):
-                            paso("el texto ya se había enviado; no se repite")
-                        else:
-                            self._enviar_texto(pagina, texto)
-                            marcar(texto, destino, "texto")
-                            self._esperar_envio(pagina, antes)
-                            paso("texto enviado")
-                        if imagenes:
-                            self._enviar_imagenes(pagina, imagenes)
-                            marcar(texto, destino, "imagenes")
-                            self._esperar_envio(pagina, antes)
-                            paso(f"{len(imagenes)} imagen(es) enviadas")
-                        enviados.append(destino)
-                        print(f"Enviado a {destino}")
-                    except Exception as e:
-                        self._capturar(contexto)
-                        fallas.append(f"{destino}: {str(e).splitlines()[0]}")
-                        print(f"No se pudo enviar a {destino}: {str(e).splitlines()[0]}")
+                    for intento in (1, 2):
+                        try:
+                            t0 = time.time()
+                            paso = lambda m: print(f"  {destino}: {m} ({time.time() - t0:.0f} s)", flush=True)
+                            self._abrir_chat(pagina, destino,
+                                             ya_cargado=(i == 0 and url_inicial is not None and intento == 1))
+                            antes = self._relojes(pagina)
+                            paso("chat abierto" + (f", {antes} mensaje(s) viejos pendientes" if antes else ""))
+                            if hecho(texto, destino, "texto"):
+                                paso("el texto ya se había enviado; no se repite")
+                            else:
+                                self._enviar_texto(pagina, texto)
+                                marcar(texto, destino, "texto")
+                                self._esperar_envio(pagina, antes)
+                                paso("texto enviado")
+                            if imagenes:
+                                self._enviar_imagenes(pagina, imagenes)
+                                marcar(texto, destino, "imagenes")
+                                self._esperar_envio(pagina, antes)
+                                paso(f"{len(imagenes)} imagen(es) enviadas")
+                            enviados.append(destino)
+                            print(f"Enviado a {destino}")
+                            break
+                        except Exception as e:
+                            self._capturar(contexto)
+                            definitivo = re.search(r"no es v[aá]lido|no encontr[eé] el chat|invalid|no est[aá] en whatsapp",
+                                                   str(e), re.IGNORECASE)
+                            if intento == 1 and self._en_fondo and not definitivo:
+                                print(f"  {destino}: en segundo plano no se pudo ({str(e).splitlines()[0]}); "
+                                      "traigo la ventana al frente y lo reintento (sin repetir lo ya enviado).",
+                                      flush=True)
+                                self._mostrar(pagina)
+                                continue
+                            fallas.append(f"{destino}: {str(e).splitlines()[0]}")
+                            print(f"No se pudo enviar a {destino}: {str(e).splitlines()[0]}")
                 time.sleep(2)                  # margen para que WhatsApp termine de sincronizar
             finally:
                 contexto.close()

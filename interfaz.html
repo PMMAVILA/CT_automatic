@@ -282,6 +282,10 @@ table.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
             <label class="interruptor"><input type="checkbox" id="visible" name="visible"> Mostrar la ventana de WhatsApp mientras envía</label>
             <p class="ayuda">Recomendado. Si la ocultas, el envío es en segundo plano (WhatsApp Web a veces lo rechaza).</p>
           </div>
+          <div class="campo">
+            <label class="interruptor"><input type="checkbox" id="segundo_plano" name="segundo_plano"> Enviar en segundo plano, sin interrumpirme</label>
+            <p class="ayuda">La ventana de Edge se abre fuera de la pantalla y no te quita el foco: puedes seguir trabajando. Si algo falla así, se trae al frente y se reintenta solo.</p>
+          </div>
         </div>
         <div id="campos-api" class="dos">
           <div class="campo"><label for="phone_number_id">ID del número emisor</label><input type="text" id="phone_number_id" name="phone_number_id"><p class="ayuda">"Phone number ID" en el panel de Meta.</p></div>
@@ -290,6 +294,9 @@ table.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
         <div class="campo">
           <label class="interruptor"><input type="checkbox" id="confirmar" name="confirmar"> Enviar primero una prueba y esperar mi confirmación</label>
           <p class="ayuda">Cada corte nuevo llega primero solo al número de prueba; se envía a los destinatarios cuando lo confirmas.</p>
+          <div class="fila" style="margin-top:8px"><label for="auto_confirmar_min" style="margin:0;font-weight:500">Si no lo confirmo ni descarto, enviarlo solo a los</label>
+            <input type="number" id="auto_confirmar_min" name="auto_confirmar_min" min="0" max="240" value="5" style="width:80px"><span>minutos</span></div>
+          <p class="ayuda">0 = nunca se envía solo (espera siempre tu confirmación).</p>
         </div>
         <div class="dos">
           <div class="campo"><label for="numero_prueba">Número de prueba</label><input type="text" id="numero_prueba" name="numero_prueba" placeholder="51987654321"><p class="ayuda">Tu número con código de país (te llega a "Mensajes para mí"), o el nombre de un chat tuyo.</p></div>
@@ -410,7 +417,8 @@ async function refrescar() {
   if (p) {
     const grupos = Object.entries(p.grupos || {}), total = grupos.reduce((a, [, d]) => a + d.length, 0) || nDest();
     const detalle = grupos.length ? " · " + grupos.map(([v, d]) => `${v === "Todas" ? "todas las campañas" : v}: ${d.length}`).join(", ") : "";
-    $("#pend-detalle").textContent = `${p.tipo === "dia" ? "Avance del día" : "Acumulado del mes"} · corte del ${fecha(p.corte)} · prueba enviada el ${fecha(p.creado)} a ${c.numero_prueba}. Revisa tu WhatsApp y confirma para enviarlo a ${total} destinatario(s)${detalle}.`;
+    const solo = p.vence ? ` Si no lo confirmas ni descartas, se enviará solo a las ${p.vence.slice(11, 16)}.` : "";
+    $("#pend-detalle").textContent = `${p.tipo === "dia" ? "Avance del día" : "Acumulado del mes"} · corte del ${fecha(p.corte)} · prueba enviada el ${fecha(p.creado)} a ${c.numero_prueba}. Revisa tu WhatsApp y confirma para enviarlo a ${total} destinatario(s)${detalle}.${solo}`;
     $("#btn-confirmar").textContent = `Confirmar y enviar a ${total}`;
   } else if (vistaPrev === "pendiente") vistaPrev = "ultimo";
   // tarea programada
@@ -517,7 +525,8 @@ function llenarConfig() {
   $("#lista-dest").innerHTML = "";
   (c.destinatarios.length ? c.destinatarios : [{ destino: "", campana: "Todas" }]).forEach(agregarDest);
   f.confirmar.checked = c.confirmar;
-  f.metodo.value = c.metodo; f.visible.checked = c.visible;
+  f.auto_confirmar_min.value = c.auto_confirmar_min;
+  f.metodo.value = c.metodo; f.visible.checked = c.visible; f.segundo_plano.checked = c.segundo_plano;
   const chip = $("#chip-vinculado");
   chip.className = "chip " + (c.vinculado ? "si" : "no");
   chip.innerHTML = `<span class="punto"></span>${c.vinculado ? "Vinculado · " + esc(fecha(c.vinculado)) : "Sin vincular"}`;
@@ -559,6 +568,8 @@ $("#form-config").onsubmit = async ev => {
   const f = ev.target, datos = Object.fromEntries(new FormData(f));
   datos.confirmar = f.confirmar.checked;
   datos.visible = f.visible.checked;
+  datos.segundo_plano = f.segundo_plano.checked;
+  datos.auto_confirmar_min = f.auto_confirmar_min.value;
   datos.programacion = { activa: f.prog_activa.checked, acumulado: f.prog_acumulado.value,
                          dia_desde: f.prog_desde.value, dia_hasta: f.prog_hasta.value };
   for (const k of ["prog_activa", "prog_acumulado", "prog_desde", "prog_hasta"]) delete datos[k];

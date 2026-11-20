@@ -33,7 +33,7 @@ import subprocess
 import sys
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.header import decode_header, make_header
 from pathlib import Path
 
@@ -43,7 +43,7 @@ import yaml
 import graficos
 import oportunidades as op
 
-__version__ = "1.8.3"
+__version__ = "1.9.0"
 NOMBRE_TAREA = "Corte Oportunidades MDY"
 CONGELADO = getattr(sys, "frozen", False)          # True cuando corre como .exe (PyInstaller)
 # Carpeta de trabajo: junto al .exe (portable) o junto a este archivo.
@@ -614,11 +614,30 @@ def enviar_prueba(cfg: dict, variantes: dict, grupos: dict[str, list[str]], dato
 
 
 def confirmar_pendiente(cfg: dict) -> bool:
-    """Envía a cada destinatario la versión del corte que se probó. True si envió algo."""
+    """Envía a cada destinatario la versión del corte que se probó. True si envió algo.
+    Un candado en pendiente/ evita que dos procesos (la tarea programada y la interfaz, o la
+    confirmación automática y un clic en Confirmar) lo envíen dos veces."""
     p = leer_pendiente()
     if not p:
         print("No hay ningún corte pendiente de confirmar.")
         return False
+    candado = PENDIENTE / "confirmando.lock"
+    try:
+        fd = os.open(candado, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, f"{os.getpid()} {datetime.now():%Y-%m-%d %H:%M:%S}".encode())
+        os.close(fd)
+    except FileExistsError:
+        if time.time() - candado.stat().st_mtime < 15 * 60:
+            print("Este corte ya se está enviando desde otra ventana o tarea; no se envía de nuevo.")
+            return False
+        candado.write_text(f"{os.getpid()}", encoding="utf-8")   # candado viejo (proceso que murió)
+    try:
+        return _confirmar(cfg, p)
+    finally:
+        candado.unlink(missing_ok=True)
+
+
+def _confirmar(cfg: dict, p: dict) -> bool:
     variantes = _variantes_pendiente(p)
     grupos = p.get("grupos") or destinos_por_variante(cfg)
     lotes = [(variantes[v]["texto"], variantes[v]["corto"], [PENDIENTE / x for x in variantes[v]["imagenes"]], d)
@@ -628,6 +647,53 @@ def confirmar_pendiente(cfg: dict) -> bool:
     n = sum(len(d) for *_, d in lotes)
     print(f"Confirmado: se envió '{p['asunto'] or p['msg_id']}' a {n} destinatario(s).")
     return True
+
+
+def minutos_auto(cfg: dict) -> float:
+    """whatsapp.auto_confirmar_min: minutos tras la prueba para enviar solo si nadie confirma (0 = nunca)."""
+    try:
+        return max(0.0, float(cfg.get("whatsapp", {}).get("auto_confirmar_min", 5)))
+    except (TypeError, ValueError):
+        return 5.0
+
+
+def vence_pendiente(cfg: dict, p: dict | None = None) -> datetime | None:
+    """Cuándo se envía solo el corte pendiente (None si no hay o está desactivado)."""
+    p = p or leer_pendiente()
+    n = minutos_auto(cfg)
+    if not p or not n:
+        return None
+    try:
+        return datetime.strptime(p["creado"], "%Y-%m-%d %H:%M:%S") + timedelta(minutes=n)
+    except (KeyError, ValueError):
+        return None
+
+
+def auto_confirmar_si_vencio(cfg: dict) -> bool:
+    """Si la prueba lleva más de auto_confirmar_min sin confirmarse ni descartarse, se envía."""
+    vence = vence_pendiente(cfg)
+    if vence and datetime.now() >= vence:
+        print(f"Pasaron {minutos_auto(cfg):g} min sin confirmación: se envía automáticamente a los destinatarios.")
+        return confirmar_pendiente(cfg)
+    return False
+
+
+def esperar_y_auto_confirmar(cfg: dict) -> None:
+    """Tras la prueba (tarea programada, sin interfaz): espera hasta auto_confirmar_min. Si en ese
+    tiempo se confirma o descarta (interfaz, CONFIRMAR_ENVIO.bat, DESCARTAR_ENVIO.bat), termina;
+    si no, lo envía solo."""
+    p = leer_pendiente()
+    vence = vence_pendiente(cfg, p)
+    if not vence:
+        return
+    print(f"Si no lo confirmas o descartas, se enviará solo a las {vence:%H:%M}.", flush=True)
+    while datetime.now() < vence:
+        time.sleep(max(0.2, min(10.0, (vence - datetime.now()).total_seconds())))
+        actual = leer_pendiente()
+        if not actual or actual.get("creado") != p.get("creado"):
+            print("El corte ya se confirmó, descartó o reemplazó. No se envía automáticamente.")
+            return
+    auto_confirmar_si_vencio(cfg)
 
 
 def descartar_pendiente() -> None:
@@ -698,6 +764,8 @@ def argumentos(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--sin-pausa", action="store_true", help="no esperar Enter al terminar (tareas programadas)")
     ap.add_argument("--interfaz", action="store_true", help="abrir la interfaz en el navegador (lo mismo que doble clic)")
     ap.add_argument("--consola", action="store_true", help="ejecutar el flujo en la consola, sin interfaz")
+    ap.add_argument("--sin-espera", action="store_true",
+                    help="tras la prueba no esperar la confirmación automática (lo usa la interfaz)")
     ap.add_argument("--tipo", choices=["auto", "acumulado", "dia"], default="auto",
                     help="acumulado del mes, avance del día, o auto (según 'programacion' en config.yaml)")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -708,6 +776,8 @@ def main(argv: list[str] | None = None) -> None:
     args = argumentos(argv)
     cargar_credenciales(BASE / "credenciales.env")
     cfg = cargar_config(args.config)
+    if not (args.confirmar or args.descartar or args.prueba):
+        auto_confirmar_si_vencio(cfg)          # una prueba vieja sin respuesta: se envía ya
     if args.confirmar:
         confirmar_pendiente(cfg)
         return
@@ -801,6 +871,8 @@ def main(argv: list[str] | None = None) -> None:
         preguntar_confirmacion(cfg)
     else:
         print("Queda pendiente de confirmación: CorteOportunidades.exe --confirmar  (o --descartar)")
+        if args.sin_pausa and not args.sin_espera:   # tarea programada: espera y envía solo
+            esperar_y_auto_confirmar(cfg)
 
 
 class _Duplicar:

@@ -67,6 +67,7 @@ whatsapp:
   #            cuando lo confirmas (en pantalla, o con --confirmar / CONFIRMAR_ENVIO.bat)
   #   false -> se envía directo a los destinatarios
   confirmar: true
+  auto_confirmar_min: 5              # si no confirmas ni descartas la prueba en estos minutos, se envía sola (0 = nunca)
   numero_prueba: "51900000000"       # tu propio número (o un chat tuyo), para revisar el corte antes
   # modo:
   #   texto     -> texto completo + imágenes (solo si el destinatario escribió en las últimas 24 h)
@@ -85,6 +86,7 @@ programacion:                        # qué corte envía la tarea programada seg
 whatsapp_web:                        # solo con whatsapp.metodo: web
   navegador: msedge                  # msedge (viene con Windows), chrome, o la ruta de un navegador
   visible: true                      # mostrar la ventana mientras envía (más confiable)
+  segundo_plano: true                # la ventana se abre fuera de la pantalla y no te quita el foco
   carpeta_sesion: whatsapp_sesion    # aquí queda la sesión vinculada (no la compartas)
   espera_qr_seg: 180                 # tiempo para escanear el QR la primera vez
   # selectores: {}                   # solo si WhatsApp Web cambia su página (ver whatsapp_web.py)

@@ -59,6 +59,11 @@ la uses). Todo se hace desde ahí:
    corte nuevo te llega la prueba; confírmala desde la interfaz o con doble
    clic en CONFIRMAR_ENVIO.bat (DESCARTAR_ENVIO.bat para no enviarlo).
    Si prefieres que se envíe directo, desmarca "Enviar primero una prueba".
+   Si no confirmas ni descartas la prueba en 5 minutos, se envía sola
+   (Configuración > WhatsApp; 0 = esperar siempre tu confirmación).
+   El envío es en segundo plano: Edge trabaja fuera de la pantalla y puedes
+   seguir usando la PC. Para que envíe mientras no estás, la PC puede estar
+   bloqueada, pero no suspendida ni apagada.
 
 Otras opciones
 --------------

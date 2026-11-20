@@ -141,6 +141,12 @@ recibe un `Corte`; `reporte.py` orquesta. Mantén esa separación.
   - Mientras está pendiente, las ejecuciones programadas no repiten la prueba. Si llega un corte
     más nuevo, reemplaza al pendiente (con aviso) y se prueba el nuevo.
   - `--reenviar` borra también `pendiente/`. Con `--eml`/`--archivo` no se marca nada como procesado.
+  4. **Confirmación automática** (`whatsapp.auto_confirmar_min`, 5 por defecto; 0 = nunca): si en ese
+     tiempo nadie confirma ni descarta, se envía solo. Tarea programada (`--sin-pausa`): tras la prueba
+     `esperar_y_auto_confirmar()` espera y termina si otro lo confirmó/descartó/reemplazó. Interfaz:
+     pasa `--sin-espera` y `App.revisar_auto_confirmar()` revisa cada 15 s. Al arrancar cualquier
+     ejecución, una prueba vencida se envía (`auto_confirmar_si_vencio()`). Nunca dos veces: candado
+     `pendiente/confirmando.lock` (O_EXCL) en `confirmar_pendiente()`.
 
 > Error conocido del dashboard de Excel (no de este programa): las hojas MOTIVOS DESPERDICIO,
 > TENDENCIA MENSUAL y "vs. mes anterior" usan rangos `DATA!$x$2:$x$714`, pero DATA ya tiene
@@ -258,6 +264,12 @@ Los datos tienen nombres de asesores, DNI, IDs y teléfonos de clientes.
   marca `[CorteOportunidades]` que un init script pone en el título (no toca otras ventanas de
   Edge), y se lanza con `--disable-features=CalculateNativeWinOcclusion` para que la página no
   "duerma" si otra ventana la tapa.
+- **Segundo plano** (`whatsapp_web.segundo_plano`, por defecto true): la ventana de Edge se abre
+  **fuera de todos los monitores** (`_fuera_de_pantalla()`, `--window-position`) y no se trae al frente
+  (no se usa `ventana_al_frente`); sigue "abierta" (no minimizada) y con foco emulado, así que la
+  página no duerme y los clics/teclas por CDP funcionan sin tocar el mouse ni el teclado del usuario.
+  Si un destino falla así (salvo número inválido o chat inexistente), `_mostrar()` trae la ventana al
+  frente y se reintenta una vez sin repetir lo ya enviado. "Vincular WhatsApp" siempre va al frente.
 - **Tamaño de página = ventana real** (`no_viewport=True` con ventana visible): con un viewport fijo
   (1280x860) en pantallas más bajas la parte de abajo de la vista previa (comentario y botón Enviar)
   quedaba fuera de la pantalla y la imagen nunca se enviaba. En Windows `chromium_sandbox=True` para

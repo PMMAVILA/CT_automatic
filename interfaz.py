@@ -157,15 +157,19 @@ class App:
                 "destinatarios": [_destinatario(x) for x in w.get("destinatarios", []) or []],
                 "campanas": list(e.get("campanas") or {}),
                 "confirmar": bool(w.get("confirmar", False)),
+                "auto_confirmar_min": reporte.minutos_auto(cfg),
                 "modo": w.get("modo", "texto"),
                 "metodo": "api" if metodo == "api" else "web",
                 "vinculado": vinculado,
                 "visible": bool(ww.get("visible", True)),
+                "segundo_plano": bool(ww.get("segundo_plano", True)),
                 "token": self._credencial("WHATSAPP_TOKEN"),
                 "password": self._credencial("CORREO_PASSWORD"),
             },
             "pendiente": pend and {**{k: pend.get(k) for k in ("asunto", "corte", "creado")},
                                    "tipo": pend.get("tipo", "acumulado"),
+                                   "vence": (lambda v: f"{v:%Y-%m-%d %H:%M:%S}" if v else None)(
+                                       reporte.vence_pendiente(cfg, pend)),
                                    "grupos": pend.get("grupos") or {},
                                    "variantes": [{"nombre": n, "texto": v["texto"],
                                                   "imagenes": [f"pendiente/{x}" for x in v["imagenes"]]}
@@ -236,6 +240,13 @@ class App:
             w["metodo"] = "api" if datos["metodo"] == "api" else "web"
         if "visible" in datos:
             cfg.setdefault("whatsapp_web", {})["visible"] = bool(datos["visible"])
+        if "segundo_plano" in datos:
+            cfg.setdefault("whatsapp_web", {})["segundo_plano"] = bool(datos["segundo_plano"])
+        if "auto_confirmar_min" in datos:
+            try:
+                w["auto_confirmar_min"] = max(0, min(240, int(float(datos["auto_confirmar_min"] or 0))))
+            except (TypeError, ValueError):
+                pass
         if "confirmar" in datos:
             w["confirmar"] = bool(datos["confirmar"])
         if isinstance(datos.get("programacion"), dict):
@@ -257,6 +268,21 @@ class App:
             if texto(campo):
                 guardar_credencial(reporte.BASE / "credenciales.env", clave, texto(campo))
                 os.environ[clave] = texto(campo)
+
+    # ------------------------------------------------------------ confirmación automática
+    def revisar_auto_confirmar(self) -> bool:
+        """Si la prueba pendiente pasó auto_confirmar_min sin respuesta, la confirma (como el botón).
+        El candado de reporte.confirmar_pendiente evita duplicar si la tarea programada también lo hace."""
+        try:
+            vence = reporte.vence_pendiente(self.config())
+        except Exception:
+            return False
+        if not vence or datetime.now() < vence or self.trabajo.en_curso:
+            return False
+        ok, _ = self.lanzar("confirmar")
+        if ok:
+            print("Pasó el tiempo sin confirmación: se envía el corte automáticamente.", flush=True)
+        return ok
 
     # ------------------------------------------------------------ tarea programada
     def tarea_programada(self) -> bool | None:
@@ -306,7 +332,9 @@ class App:
                         tipo = extra.get("tipo")
                         extra_tipo = ["--tipo", tipo] if tipo in ("acumulado", "dia", "auto") and \
                             accion in ("generar", "ejecutar", "reenviar") else []
-                        reporte.main(["--config", str(self.ruta_config), "--sin-pausa", *ACCIONES[accion], *extra_tipo])
+                        # --sin-espera: la confirmación automática la lleva la interfaz (revisar_auto_confirmar)
+                        reporte.main(["--config", str(self.ruta_config), "--sin-pausa", "--sin-espera",
+                                      *ACCIONES[accion], *extra_tipo])
                 except SystemExit as e:
                     if e.code not in (None, 0):
                         print(e.code if isinstance(e.code, str) else f"Terminó con código {e.code}")
@@ -487,7 +515,11 @@ def abrir(ruta_config: Path) -> None:
     webbrowser.open(url)
     _minimizar_consola()
     try:
+        ultima_revision = 0.0
         while not app.cerrar.wait(1):
+            if time.time() - ultima_revision > 15:          # confirmación automática de la prueba
+                ultima_revision = time.time()
+                app.revisar_auto_confirmar()
             if time.time() - app.ultimo_contacto > INACTIVIDAD_MAX and not app.trabajo.en_curso:
                 print("La página se cerró: se cierra el programa.")
                 break

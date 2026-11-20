@@ -159,6 +159,93 @@ def verificar_campanas(tmp: Path) -> None:
     assert "Total" not in (sal / "clientes-premium" / "corte.txt").read_text(encoding="utf-8").split("Top")[0]
 
 
+def verificar_auto_confirmar(tmp: Path) -> None:
+    """Si la prueba no se confirma ni descarta en auto_confirmar_min, se envía sola, una sola vez."""
+    import json as _json
+    import threading
+    import time
+    from datetime import datetime as dt, timedelta
+
+    excel = generar(tmp, 2026, 11, 18, 14)
+    cfg = yaml.safe_load((tmp / "config.yaml").read_text(encoding="utf-8"))
+    PRUEBA, DEST = "51900000001", "51900000077"
+    cfg["whatsapp"].update(metodo="api", confirmar=True, numero_prueba=PRUEBA, destinatarios=[DEST],
+                           auto_confirmar_min=0.03)                     # ~2 segundos
+    config = tmp / "config_auto.yaml"
+    guardar = lambda: config.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    guardar()
+    enviados: list[dict] = []
+    lock = threading.Lock()
+
+    def post(url, **kw):
+        if "json" in kw:
+            with lock:
+                enviados.append(kw["json"])
+        r = mock.Mock(ok=True)
+        r.json.return_value = {"id": "M"}
+        return r
+
+    textos_a = lambda n: [m for m in enviados if m["to"] == n and m["type"] == "text"]
+    base = ["--config", str(config), "--archivo", str(excel)]
+    with mock.patch("requests.post", post), mock.patch.dict("os.environ", {"WHATSAPP_TOKEN": "x"}), \
+            mock.patch.object(reporte, "interactivo", lambda a: False):
+        # 1) tarea programada: prueba → nadie responde → se envía sola
+        t0 = time.time()
+        reporte.main(base + ["--sin-pausa"])
+        assert len(textos_a(PRUEBA)) == 1 and len(textos_a(DEST)) == 1, enviados
+        assert 1.5 < time.time() - t0 < 30 and reporte.leer_pendiente() is None
+
+        # 2) se confirma antes de que venza (como con el botón o CONFIRMAR_ENVIO.bat): no se repite
+        enviados.clear()
+        cfg["whatsapp"]["auto_confirmar_min"] = 0.08                     # ~5 segundos
+        guardar()
+        hilo = threading.Thread(target=reporte.main, args=(base + ["--sin-pausa"],))
+        hilo.start()
+        for _ in range(100):
+            if reporte.leer_pendiente():
+                break
+            time.sleep(0.1)
+        time.sleep(0.5)
+        reporte.main(["--config", str(config), "--confirmar"])
+        hilo.join(30)
+        assert not hilo.is_alive() and len(textos_a(DEST)) == 1, f"se envió de más: {enviados}"
+
+        # 3) candado: si otro proceso ya está confirmando, no se envía dos veces
+        enviados.clear()
+        cfg["whatsapp"]["auto_confirmar_min"] = 0
+        guardar()
+        reporte.main(base + ["--sin-pausa"])
+        (reporte.PENDIENTE / "confirmando.lock").write_text("otro")
+        assert reporte.confirmar_pendiente(cfg) is False and not textos_a(DEST)
+        (reporte.PENDIENTE / "confirmando.lock").unlink()
+
+        # 4) una prueba vieja sin respuesta se envía al arrancar la siguiente ejecución
+        cfg["whatsapp"]["auto_confirmar_min"] = 5
+        guardar()
+        datos = _json.loads((reporte.PENDIENTE / "pendiente.json").read_text(encoding="utf-8"))
+        datos["creado"] = f"{dt.now() - timedelta(minutes=6):%Y-%m-%d %H:%M:%S}"
+        (reporte.PENDIENTE / "pendiente.json").write_text(_json.dumps(datos), encoding="utf-8")
+        reporte.main(base + ["--sin-pausa", "--sin-espera"])
+        assert len(textos_a(DEST)) == 1 and len(textos_a(PRUEBA)) == 2, enviados   # viejo enviado + nueva prueba
+
+        # 5) con la interfaz abierta: al vencer, la interfaz lo confirma sola
+        import interfaz
+        enviados.clear()
+        datos = _json.loads((reporte.PENDIENTE / "pendiente.json").read_text(encoding="utf-8"))
+        datos["creado"] = f"{dt.now() - timedelta(minutes=6):%Y-%m-%d %H:%M:%S}"
+        (reporte.PENDIENTE / "pendiente.json").write_text(_json.dumps(datos), encoding="utf-8")
+        app = interfaz.App(config)
+        estado = app.estado()
+        assert estado["pendiente"]["vence"] and estado["config"]["auto_confirmar_min"] == 5
+        assert app.revisar_auto_confirmar()
+        for _ in range(200):
+            if not app.trabajo.en_curso:
+                break
+            time.sleep(0.1)
+        assert app.trabajo.ok and len(textos_a(DEST)) == 1 and reporte.leer_pendiente() is None
+        assert not app.revisar_auto_confirmar(), "no hay nada pendiente: no debe hacer nada"
+
+
 def verificar_tipos_y_programacion(tmp: Path) -> None:
     """Acumulado del mes vs avance del día, la programación horaria y el listado completo de asesores."""
     from datetime import datetime as dt
@@ -575,6 +662,14 @@ def verificar_whatsapp_web(tmp: Path) -> None:
             assert "Enviado a 1 de 3" in str(e) and "no es válido" in str(e) and "Grupo que no existe" in str(e), e
         assert [r["chat"] for r in registro] == ["Supervisores MDY"] * 2, registro
 
+        # Segundo plano: ventana visible pero FUERA de la pantalla y sin traerla al frente; envía igual
+        registro.clear()
+        cfg_fondo = {**cfg, "whatsapp_web": {**cfg["whatsapp_web"], "visible": True, "segundo_plano": True}}
+        wf = whatsapp_web.WhatsAppWeb(cfg_fondo, tmp)
+        wf.enviar(texto, "", imagenes, ["51933333333"])
+        assert wf._en_fondo, "debió enviar en segundo plano"
+        assert [r["tipo"] for r in registro] == ["texto", "imagenes"], registro
+
         # Reintento: lo que ya salió no se repite (el error de ayer: mismo corte 2 veces al mismo número)
         registro.clear()
         hechos: set[str] = set()
@@ -616,6 +711,7 @@ def main() -> None:
     cfg["whatsapp"]["confirmar"] = False          # envío directo; la confirmación se prueba aparte
     cfg["whatsapp"]["metodo"] = "api"             # Cloud API simulada; WhatsApp Web se prueba aparte
     cfg["reporte"]["equipos"] = "top"             # 4 imágenes por envío (el modo completo se prueba aparte)
+    cfg["whatsapp"]["auto_confirmar_min"] = 0     # sin envío automático (se prueba aparte)
     (tmp / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     reporte.ESTADO = tmp / "procesados.json"
     reporte.PENDIENTE = tmp / "pendiente"
@@ -690,6 +786,7 @@ def main() -> None:
     verificar_supervisores()
     verificar_campanas(tmp)
     verificar_tipos_y_programacion(tmp)
+    verificar_auto_confirmar(tmp)
     verificar_lectura_thunderbird(tmp, buzon[1])
     verificar_deteccion_thunderbird(tmp, buzon[1])
     verificar_interfaz(tmp)
