@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="338" viewBox="0 0 1200 338" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d4ed8"/></marker></defs>
+<rect width="1200" height="338" rx="20" fill="#f8fafc" stroke="#e2e8f0"/>
+<text x="203" y="46" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.5" fill="#64748b">ENTRADA</text>
+<rect x="32" y="70" width="341" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="84" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="50" y="97" font-size="15" font-weight="700" fill="#0f172a">Correo del corte</text>
+<text x="50" y="116" font-size="12.5" fill="#64748b">Thunderbird o IMAP</text>
+<rect x="32" y="146" width="341" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="160" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="50" y="173" font-size="15" font-weight="700" fill="#0f172a">Excel adjunto</text>
+<text x="50" y="192" font-size="12.5" fill="#64748b">OPORTUNIDADES_FC_PREMIUM</text>
+<rect x="32" y="222" width="341" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="32" y="236" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="50" y="249" font-size="15" font-weight="700" fill="#0f172a">Planilla de personal</text>
+<text x="50" y="268" font-size="12.5" fill="#64748b">hoja CRUCE</text>
+<text x="600" y="46" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.5" fill="#64748b">CORTEOPORTUNIDADES.EXE</text>
+<rect x="429" y="70" width="341" height="62" rx="12" fill="#1d4ed8" stroke="#1d4ed8"/>
+<rect x="429" y="84" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="447" y="97" font-size="15" font-weight="700" fill="#ffffff">Indicadores</text>
+<text x="447" y="116" font-size="12.5" fill="#ffffffcc">aprovechamiento por campaña</text>
+<rect x="429" y="146" width="341" height="62" rx="12" fill="#1d4ed8" stroke="#1d4ed8"/>
+<rect x="429" y="160" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="447" y="173" font-size="15" font-weight="700" fill="#ffffff">Rankings</text>
+<text x="447" y="192" font-size="12.5" fill="#ffffffcc">asesores y supervisores</text>
+<rect x="429" y="222" width="341" height="62" rx="12" fill="#1d4ed8" stroke="#1d4ed8"/>
+<rect x="429" y="236" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="447" y="249" font-size="15" font-weight="700" fill="#ffffff">Imágenes</text>
+<text x="447" y="268" font-size="12.5" fill="#ffffffcc">resumen y equipos</text>
+<text x="997" y="46" text-anchor="middle" font-size="13" font-weight="700" letter-spacing="1.5" fill="#64748b">ENVÍO</text>
+<rect x="827" y="70" width="341" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="827" y="84" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="845" y="97" font-size="15" font-weight="700" fill="#0f172a">Número de prueba</text>
+<text x="845" y="116" font-size="12.5" fill="#64748b">confirmar antes de enviar</text>
+<rect x="827" y="146" width="341" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="827" y="160" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="845" y="173" font-size="15" font-weight="700" fill="#0f172a">WhatsApp Web</text>
+<text x="845" y="192" font-size="12.5" fill="#64748b">o Cloud API</text>
+<rect x="827" y="222" width="341" height="62" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+<rect x="827" y="236" width="4" height="34" rx="2" fill="#93c5fd"/>
+<text x="845" y="249" font-size="15" font-weight="700" fill="#0f172a">Tarea programada</text>
+<text x="845" y="268" font-size="12.5" fill="#64748b">cada N minutos</text>
+<path d="M379,177 L423,177" stroke="#1d4ed8" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+<path d="M777,177 L821,177" stroke="#1d4ed8" stroke-width="2.5" fill="none" marker-end="url(#a)"/>
+</svg>

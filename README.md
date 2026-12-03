@@ -1,8 +1,49 @@
+<p align="center"><img src="docs/readme/banner.svg" alt="Corte de Oportunidades" width="100%"></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/pandas-datos-150458?logo=pandas&logoColor=white" alt="pandas">
+  <img src="https://img.shields.io/badge/matplotlib-gr%C3%A1ficos-11557C" alt="matplotlib">
+  <img src="https://img.shields.io/badge/WhatsApp-Web%20%C2%B7%20Cloud%20API-25D366?logo=whatsapp&logoColor=white" alt="WhatsApp">
+  <img src="https://img.shields.io/badge/Windows-portable%20.exe-0078D6?logo=windows&logoColor=white" alt="Windows portable">
+  <img src="https://img.shields.io/badge/versi%C3%B3n-1.9.2-93C5FD" alt="Versión 1.9.2">
+</p>
+
 # CT_automatic — Corte automático de Oportunidades MDY → WhatsApp
 
 Ejecutable portable para Windows (`CorteOportunidades.exe`) que toma el correo más reciente
 "OPORTUNIDADES DE MIGRACION - FULL CLARO / PREMIUM - MDY - AAAAMMDD Corte HH" (desde Thunderbird o IMAP),
-calcula los indicadores del dashboard y envía el corte (texto + 2 imágenes) por la WhatsApp Business Cloud API.
+calcula los indicadores del dashboard y envía el corte (texto + imágenes) por WhatsApp.
+
+## ✨ Bondades
+
+- **Cero trabajo manual**: encuentra el correo del corte, abre el Excel adjunto, calcula y envía; con la tarea programada lo hace solo cada N minutos.
+- **Los mismos números del dashboard**: aprovechamiento por campaña, hoy vs. ayer a la misma hora y vs. mes anterior, validados contra el Excel del área.
+- **Rankings que ayudan a actuar**: top aprovechadas y top desperdicio por campaña, ranking por supervisor, asesores por supervisor y motivos de desperdicio.
+- **Nunca envía a ciegas**: primero llega una prueba a tu número; el corte sale a los destinatarios cuando confirmas (o solo, pasado el tiempo que elijas).
+- **Una versión por campaña**: cada destinatario recibe todas las campañas o solo la suya.
+- **Interfaz en el navegador**: vista previa, configuración, asesores y registro, con doble clic en el `.exe`.
+- **Rápido con bandejas grandes**: lee el buzón de Thunderbird de atrás hacia adelante, solo encabezados.
+- **Privado**: los datos se procesan en tu PC; credenciales fuera de `config.yaml` y nada real en el repositorio.
+
+## 📸 Capturas
+
+> Generadas con `prueba_simulada.py`: todos los nombres y cifras son **inventados**.
+
+<p align="center"><img src="docs/readme/interfaz.png" alt="Interfaz del Corte de Oportunidades" width="100%"></p>
+
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="docs/readme/corte_resumen.png" alt="Imagen de resumen del corte"><br><sub>Resumen: aprovechamiento por campaña y por día</sub></td>
+    <td align="center" width="50%"><img src="docs/readme/corte_ranking.png" alt="Imagen de ranking del corte"><br><sub>Ranking de asesores y motivos de desperdicio</sub></td>
+  </tr>
+</table>
+
+## 🧭 Cómo funciona
+
+<p align="center"><img src="docs/readme/arquitectura.svg" alt="Cómo funciona el Corte de Oportunidades" width="100%"></p>
+
+---
 
 La guía completa del proyecto está en [`CLAUDE.md`](CLAUDE.md). La especificación original con el código de
 referencia está en [`CORTE_OPORTUNIDADES.md`](CORTE_OPORTUNIDADES.md). Para el usuario final: [`LEEME.txt`](LEEME.txt).
